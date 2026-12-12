@@ -60,6 +60,7 @@ function YoutubeIcon({ className = "h-4 w-4" }: { className?: string }) {
 type TabKey = 
   | "tournaments_matches"
   | "create" 
+  | "mega_series"
   | "previous_results" 
   | "payouts_schedule" 
   | "commission" 
@@ -114,9 +115,24 @@ interface TournamentItem {
   title: string;
   slug: string;
   game: "bgmi" | "freefire";
-  format: "solo" | "duo" | "squad";
+  matchType?: "battle_royale" | "tdm_1v1" | "tdm_4v4";
+  format: "1v1" | "solo" | "duo" | "squad";
   entryFee: number;
   prizePool: number;
+  passCost?: number;
+  allowPassBypass?: boolean;
+  eligibility?: { minMatchesLast7Days: number; minAvgKillsLast7Days: number };
+  isMegaMatch?: boolean;
+  seriesRequiredMatches?: number;
+  overflowStatus?: string;
+  isLeagueTournament?: boolean;
+  leagueConfig?: {
+    lobbySize: number;
+    groupsCount: number;
+    advancingSlots: number;
+    eliminationRule: string;
+    fixturesGenerated: boolean;
+  };
   maxSlots: number;
   registeredSlots: number;
   status: string;
@@ -142,6 +158,12 @@ interface ResultArchiveItem {
   evidenceUrl: string;
   status: string;
   date: string;
+}
+
+function toLocalDateTimeInput(offsetMs: number): string {
+  const d = new Date(Date.now() + offsetMs);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
 export default function OrganizerDashboardPage() {
@@ -179,20 +201,55 @@ export default function OrganizerDashboardPage() {
   const defaultCreateForm = {
     title: "",
     game: "bgmi" as "bgmi" | "freefire",
-    format: "squad" as "solo" | "duo" | "squad",
+    matchType: "battle_royale" as "battle_royale" | "tdm_1v1" | "tdm_4v4",
+    format: "squad" as "1v1" | "solo" | "duo" | "squad",
     visibility: "public" as "public" | "private",
-    entryFee: 100,
+    entryFee: 0,
     prizePool: 15000,
+    passCost: 0,
+    allowPassBypass: true,
+    bypassPassCost: 5,
+    minMatchesLast7Days: 0,
+    minAvgKillsLast7Days: 0,
+    isMegaMatch: false,
+    seriesRequiredMatches: 7,
+    isLeagueTournament: false,
+    leagueLobbySize: 25,
+    leagueGroupsCount: 0,
+    leagueAdvancingSlots: 25,
+    leagueEliminationRule: "Registered teams are split into balanced League Groups after registration closes. Top squads per group advance to the Elimination Grand Final; remaining squads are eliminated. Winner is decided by Placement + Kill Points.",
     maxSlots: 25,
-    eventDate: "2026-11-26T20:00",
+    registrationStart: toLocalDateTimeInput(0),
+    registrationEnd: toLocalDateTimeInput(23 * 60 * 60 * 1000),
+    eventDate: toLocalDateTimeInput(24 * 60 * 60 * 1000),
     firstPlacePoints: 15,
     killPoints: 1,
     bannerUrl: "https://images.unsplash.com/photo-1542751371-adc38448a05e?w=800",
     youtubeStreamUrl: "",
-    description: "Official competitive tournament with automated standings and instant prize pool.",
+    description: "Official free-entry competitive tournament with automated standings and instant prize pool.",
     rules: "1. Device Policy: Mobile phones only (iOS / Android). Emulators, triggers, and iPad/tablets are strictly forbidden.\n2. Integrity: Cheating, teaming, hacking, or third-party config files will result in an immediate lifetime ban.\n3. Punctuality: Room credentials are dispatched 15 minutes before kick-off. Matches start on schedule.",
     codeOfConduct: "1. Fair Play: All participants must maintain esports integrity and respect referees and fellow competitors.\n2. Non-Toxic Environment: Abusive language, harassment, hate speech, or toxicity in lobbies will lead to disqualification.\n3. Disqualification & Forfeiture: Failing to verify results, submitting falsified screenshots, or intentional disconnects will forfeit prize entitlements.",
   };
+
+  // Mega Match Series & Overflow State
+  const [selectedMegaId, setSelectedMegaId] = useState<string>("");
+  const [megaEnrollments, setMegaEnrollments] = useState<any[]>([]);
+  const [megaSearchKey, setMegaSearchKey] = useState<string>("");
+  const [overflowPreview, setOverflowPreview] = useState<any>(null);
+  const [overflowStrategy, setOverflowStrategy] = useState<"play_in_eliminator" | "multi_group_league">("play_in_eliminator");
+  const [includeInProgressOverflow, setIncludeInProgressOverflow] = useState<boolean>(false);
+  const [megaLoading, setMegaLoading] = useState<boolean>(false);
+  const [sendingReminders, setSendingReminders] = useState<boolean>(false);
+
+  // League Tournament Fixture Manager State
+  const [selectedLeagueId, setSelectedLeagueId] = useState<string>("");
+  const [leaguePreview, setLeaguePreview] = useState<any>(null);
+  const [leagueGroupsOverride, setLeagueGroupsOverride] = useState<number>(0);
+  const [leagueAdvancingOverride, setLeagueAdvancingOverride] = useState<number>(25);
+  const [leagueIntervalMins, setLeagueIntervalMins] = useState<number>(60);
+  const [leagueRuleOverride, setLeagueRuleOverride] = useState<string>("");
+  const [leagueForceEarly, setLeagueForceEarly] = useState<boolean>(false);
+  const [leagueLoading, setLeagueLoading] = useState<boolean>(false);
 
   const defaultPrizeRanks = [
     { rank: "1st Place (Champion)", reward: 7500, percentage: 50 },
@@ -364,6 +421,244 @@ export default function OrganizerDashboardPage() {
       .finally(() => setLoading(false));
   }, []);
 
+  const handleCancelTournamentRefund = async (tournamentId: string, title: string) => {
+    try {
+      const res = await fetch(`/api/tournaments/${tournamentId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: "cancelled" }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        setTournaments((prev) =>
+          prev.map((item) => (item._id === tournamentId ? { ...item, status: "cancelled" } : item))
+        );
+        toast.success(
+          `Cancelled "${title}" and refunded Passes to ${data.refundedPassesCount || 0} registration(s).`,
+          "Tournament Cancelled"
+        );
+      } else {
+        toast.error(data.error || "Could not cancel tournament.", "Error");
+      }
+    } catch {
+      toast.error("Network error cancelling tournament.", "Error");
+    }
+  };
+
+  const loadMegaSeriesData = async (megaId: string, q = megaSearchKey) => {
+    if (!megaId) return;
+    setMegaLoading(true);
+    try {
+      const [enrRes, ovRes] = await Promise.all([
+        fetch(`/api/mega-matches/${megaId}/series-progress${q ? `?q=${encodeURIComponent(q)}` : ""}`).then((r) => r.json()),
+        fetch(`/api/mega-matches/${megaId}/overflow-schedule?strategy=${overflowStrategy}&includeInProgress=${includeInProgressOverflow}`).then((r) => r.json()),
+      ]);
+      if (enrRes.success && enrRes.data) {
+        setMegaEnrollments(enrRes.data.enrollments || []);
+      }
+      if (ovRes.success && ovRes.data) {
+        setOverflowPreview(ovRes.data);
+      }
+    } catch {
+      toast.error("Could not load Mega Series data.", "Connection Error");
+    } finally {
+      setMegaLoading(false);
+    }
+  };
+
+  const handleUpdateSeriesProgress = async (
+    enrollmentId: string,
+    seriesMatchesCounted: number,
+    seriesKills: number,
+    seriesPoints: number,
+    notifyPlayer = true
+  ) => {
+    if (!selectedMegaId) return;
+    try {
+      const res = await fetch(`/api/mega-matches/${selectedMegaId}/series-progress`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          enrollmentId,
+          seriesMatchesCounted,
+          seriesKills,
+          seriesPoints,
+          notifyPlayer,
+        }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        toast.success(data.message || "Series stats updated!", "Updated");
+        loadMegaSeriesData(selectedMegaId);
+      } else {
+        toast.error(data.error || "Update failed.", "Error");
+      }
+    } catch {
+      toast.error("Network error updating series progress.", "Error");
+    }
+  };
+
+  const handlePublishOverflowSchedule = async () => {
+    if (!selectedMegaId) return;
+    try {
+      const res = await fetch(`/api/mega-matches/${selectedMegaId}/overflow-schedule`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          strategy: overflowStrategy,
+          includeInProgress: includeInProgressOverflow,
+        }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        toast.success(data.message || "Overflow league schedule published!", "Schedule Published");
+        loadMegaSeriesData(selectedMegaId);
+      } else {
+        toast.error(data.error || "Failed to publish overflow schedule.", "Error");
+      }
+    } catch {
+      toast.error("Network error publishing overflow schedule.", "Error");
+    }
+  };
+
+  const handleSendDailyReminders = async () => {
+    setSendingReminders(true);
+    try {
+      const res = await fetch("/api/cron/mega-reminders", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tournamentId: selectedMegaId || undefined, force: true }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        toast.success(data.message || "Daily reminders dispatched!", "Reminders Sent");
+      } else {
+        toast.error(data.error || "Failed to dispatch reminders.", "Error");
+      }
+    } catch {
+      toast.error("Network error sending daily reminders.", "Error");
+    } finally {
+      setSendingReminders(false);
+    }
+  };
+
+  const handleFinalizeOverflowMatch = async (matchDoc: any) => {
+    if (!selectedMegaId || !matchDoc?._id) return;
+    const participantIds: string[] = (matchDoc.participatingEnrollments || []).map(String);
+    const rankedParticipants = participantIds
+      .map((pid) => megaEnrollments.find((e) => e._id === pid))
+      .filter(Boolean)
+      .sort((a, b) => (b.seriesPoints - a.seriesPoints) || (b.seriesKills - a.seriesKills));
+
+    const advCount = Number(matchDoc.advancingSlots || 0);
+    const advancingIds = rankedParticipants.slice(0, advCount).map((e) => e._id);
+    if (advancingIds.length === 0) {
+      toast.warning("No enrolled teams found in this fixture.", "Cannot Finalize");
+      return;
+    }
+
+    try {
+      const res = await fetch(`/api/mega-matches/${selectedMegaId}/overflow-schedule`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          matchId: matchDoc._id,
+          advancingEnrollmentIds: advancingIds,
+        }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        toast.success(data.message || "Overflow fixture finalized!", "Teams Advanced");
+        loadMegaSeriesData(selectedMegaId);
+      } else {
+        toast.error(data.error || "Could not finalize fixture.", "Error");
+      }
+    } catch {
+      toast.error("Network error finalizing overflow fixture.", "Error");
+    }
+  };
+
+  const loadLeaguePreview = async (leagueId: string) => {
+    if (!leagueId) return;
+    setLeagueLoading(true);
+    try {
+      const qs = new URLSearchParams();
+      if (leagueGroupsOverride > 0) qs.set("groupsCount", String(leagueGroupsOverride));
+      if (leagueAdvancingOverride > 0) qs.set("advancingSlots", String(leagueAdvancingOverride));
+      if (leagueIntervalMins > 0) qs.set("intervalMinutes", String(leagueIntervalMins));
+      const res = await fetch(`/api/league-tournaments/${leagueId}/fixtures?${qs.toString()}`).then((r) => r.json());
+      if (res.success && res.data) {
+        setLeaguePreview(res.data);
+        if (!leagueRuleOverride && res.data.preview?.eliminationAndWinnerRule) {
+          setLeagueRuleOverride(res.data.preview.eliminationAndWinnerRule);
+        }
+      }
+    } catch {
+      toast.error("Could not load League Tournament fixture plan.", "Connection Error");
+    } finally {
+      setLeagueLoading(false);
+    }
+  };
+
+  const handleGenerateLeagueFixtures = async () => {
+    if (!selectedLeagueId) return;
+    setLeagueLoading(true);
+    try {
+      const res = await fetch(`/api/league-tournaments/${selectedLeagueId}/fixtures`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          groupsCount: leagueGroupsOverride || undefined,
+          advancingSlots: leagueAdvancingOverride || undefined,
+          intervalMinutes: leagueIntervalMins || 60,
+          eliminationRule: leagueRuleOverride || undefined,
+          forceBeforeEnd: leagueForceEarly,
+        }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        toast.success(data.message || "League fixtures created & all users notified!", "League Scheduled");
+        loadLeaguePreview(selectedLeagueId);
+      } else {
+        toast.error(data.error || "Failed to generate league fixtures.", "League Error");
+      }
+    } catch {
+      toast.error("Network error generating league fixtures.", "Error");
+    } finally {
+      setLeagueLoading(false);
+    }
+  };
+
+  const handleFinalizeLeagueMatch = async (matchDoc: any, isFinal = false) => {
+    if (!selectedLeagueId || !matchDoc?._id) return;
+    const participantIds: string[] = (matchDoc.participatingRegistrations || []).map(String);
+    const advancingIds = participantIds.slice(0, Number(matchDoc.advancingSlots || 1));
+    if (advancingIds.length === 0) {
+      toast.warning("No registered teams in this league fixture.", "Cannot Finalize");
+      return;
+    }
+    try {
+      const res = await fetch(`/api/league-tournaments/${selectedLeagueId}/fixtures`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          matchId: matchDoc._id,
+          advancingRegistrationIds: advancingIds,
+          isFinalMatch: isFinal,
+        }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        toast.success(data.message || "League fixture finalized!", "Updated");
+        loadLeaguePreview(selectedLeagueId);
+      } else {
+        toast.error(data.error || "Could not finalize league match.", "Error");
+      }
+    } catch {
+      toast.error("Network error finalizing league match.", "Error");
+    }
+  };
+
   // 1. Handle Create Tournament
   const handleCreateTournament = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -372,12 +667,46 @@ export default function OrganizerDashboardPage() {
       return;
     }
 
+    const startMs = new Date(createForm.registrationStart).getTime();
+    const matchMs = new Date(createForm.eventDate).getTime();
+    const closeMs = new Date(createForm.registrationEnd).getTime();
+    if (isNaN(startMs)) {
+      toast.warning("Registration starting date & time is invalid.", "Invalid Start Date");
+      return;
+    }
+    if (isNaN(matchMs) || matchMs <= Date.now()) {
+      toast.warning("Scheduled match date & time must be in the future.", "Invalid Schedule");
+      return;
+    }
+    if (isNaN(closeMs) || closeMs <= startMs) {
+      toast.warning("Registration closing date & time must be after registration starting date & time.", "Invalid Closing Date");
+      return;
+    }
+    if (closeMs > matchMs) {
+      toast.warning("Registration closing date cannot be after the scheduled match date & time.", "Invalid Closing Date");
+      return;
+    }
+    if (createForm.isLeagueTournament && closeMs >= matchMs) {
+      toast.warning("For League Tournaments, registration must close before the Final Match Day.", "Invalid League Schedule");
+      return;
+    }
+
+    const isSeriesMatch =
+      createForm.visibility === "public" &&
+      !createForm.isMegaMatch &&
+      !createForm.isLeagueTournament &&
+      createForm.matchType !== "tdm_1v1";
+
     try {
       const normalizedCreateStream = createForm.youtubeStreamUrl
         ? normalizeStreamUrl(createForm.youtubeStreamUrl)
         : "";
       const payload = {
         ...createForm,
+        minMatchesLast7Days: isSeriesMatch ? 0 : createForm.minMatchesLast7Days,
+        minAvgKillsLast7Days: isSeriesMatch ? 0 : createForm.minAvgKillsLast7Days,
+        passCost: isSeriesMatch ? 0 : createForm.passCost,
+        allowPassBypass: isSeriesMatch ? false : createForm.allowPassBypass,
         youtubeStreamUrl: normalizedCreateStream,
         streamUrl: normalizedCreateStream,
         prizeDistribution: prizeRanks,
@@ -769,6 +1098,7 @@ export default function OrganizerDashboardPage() {
           {[
             { key: "tournaments_matches" as TabKey, label: "Matches & Tournaments", icon: Gamepad2 },
             { key: "create" as TabKey, label: "Create Tournament", icon: Plus },
+            { key: "mega_series" as TabKey, label: "League & Mega Fixtures", icon: Trophy },
             { key: "previous_results" as TabKey, label: "Previous Match Results", icon: History },
             { key: "payouts_schedule" as TabKey, label: "Payouts & Schedule", icon: DollarSign },
             { key: "commission" as TabKey, label: "Default Commission", icon: Percent },
@@ -851,6 +1181,181 @@ export default function OrganizerDashboardPage() {
               </div>
             </div>
 
+            {/* Event Type: Series Match (Collect Kills & Key Credit) vs Mega Match (Real Prize Pool) vs League Tournament */}
+            {createForm.visibility === "public" && (
+              <div className="space-y-3">
+                <label className="block text-xs font-mono uppercase tracking-wider text-slate-600 font-semibold">
+                  Tournament Type *
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div
+                    onClick={() =>
+                      setCreateForm({
+                        ...createForm,
+                        isMegaMatch: false,
+                        isLeagueTournament: false,
+                        minMatchesLast7Days: 0,
+                        minAvgKillsLast7Days: 0,
+                        passCost: createForm.matchType === "tdm_1v1" ? 5 : 0,
+                        allowPassBypass: false,
+                      })
+                    }
+                    className={`p-3.5 rounded-xl border-2 cursor-pointer transition-all ${
+                      !createForm.isMegaMatch && !createForm.isLeagueTournament
+                        ? "border-emerald-600 bg-emerald-50/40 shadow-xs"
+                        : "border-slate-200 hover:border-slate-300"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-xs text-slate-900">⚡ Series / Standard Match</span>
+                      {!createForm.isMegaMatch && !createForm.isLeagueTournament && (
+                        <span className="text-emerald-700 font-bold text-xs">✓</span>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-slate-500 mt-1">
+                      Players collect 7-day kills &amp; matches and count +1 via Mega Match Series Key Codes.
+                    </p>
+                  </div>
+
+                  <div
+                    onClick={() =>
+                      setCreateForm({ ...createForm, isMegaMatch: true, isLeagueTournament: false })
+                    }
+                    className={`p-3.5 rounded-xl border-2 cursor-pointer transition-all ${
+                      createForm.isMegaMatch
+                        ? "border-amber-500 bg-amber-50/70 shadow-xs"
+                        : "border-slate-200 hover:border-slate-300"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-xs text-amber-950">🏆 Mega Match (Prize Finale)</span>
+                      {createForm.isMegaMatch && <span className="text-amber-700 font-bold text-xs">✓</span>}
+                    </div>
+                    <p className="text-[11px] text-slate-600 mt-1">
+                      Real prize pool event: issues Series Key Codes, requires {createForm.seriesRequiredMatches} Series Matches &amp; sends reminders.
+                    </p>
+                  </div>
+
+                  <div
+                    onClick={() =>
+                      setCreateForm({
+                        ...createForm,
+                        isMegaMatch: false,
+                        isLeagueTournament: true,
+                        maxSlots: createForm.maxSlots < 50 ? 100 : createForm.maxSlots,
+                        eventDate:
+                          new Date(createForm.eventDate).getTime() <=
+                          new Date(createForm.registrationEnd).getTime() + 2 * 60 * 60 * 1000
+                            ? toLocalDateTimeInput(48 * 60 * 60 * 1000)
+                            : createForm.eventDate,
+                      })
+                    }
+                    className={`p-3.5 rounded-xl border-2 cursor-pointer transition-all ${
+                      createForm.isLeagueTournament
+                        ? "border-indigo-600 bg-indigo-50/70 shadow-xs"
+                        : "border-slate-200 hover:border-slate-300"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-xs text-indigo-950">🏟️ League Tournament</span>
+                      {createForm.isLeagueTournament && (
+                        <span className="text-indigo-700 font-bold text-xs">✓</span>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-slate-600 mt-1">
+                      Every player registers; after closing date create League + Elimination fixtures &amp; mail/msg all.
+                    </p>
+                  </div>
+                </div>
+
+                {createForm.isMegaMatch && (
+                  <div className="p-3.5 rounded-xl bg-amber-50/70 border border-amber-200 flex items-center justify-between gap-3 text-xs">
+                    <span className="font-semibold text-amber-950">
+                      Qualifying Series Matches Required for Mega Match:
+                    </span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={30}
+                      value={createForm.seriesRequiredMatches}
+                      onChange={(e) =>
+                        setCreateForm({
+                          ...createForm,
+                          seriesRequiredMatches: Number(e.target.value),
+                        })
+                      }
+                      className="w-20 px-2.5 py-1 rounded-lg border border-amber-300 bg-white font-mono text-xs font-bold text-slate-900"
+                    />
+                  </div>
+                )}
+
+                {createForm.isLeagueTournament && (
+                  <div className="p-4 rounded-xl bg-indigo-50/60 border border-indigo-200 space-y-3 text-xs">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-indigo-950 mb-1">
+                          Lobby Size per Match
+                        </label>
+                        <input
+                          type="number"
+                          min={2}
+                          max={100}
+                          value={createForm.leagueLobbySize}
+                          onChange={(e) =>
+                            setCreateForm({ ...createForm, leagueLobbySize: Number(e.target.value) })
+                          }
+                          className="w-full px-2.5 py-1.5 rounded-lg border border-indigo-300 bg-white font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-indigo-950 mb-1">
+                          League Groups (0 = Auto)
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={32}
+                          value={createForm.leagueGroupsCount}
+                          onChange={(e) =>
+                            setCreateForm({ ...createForm, leagueGroupsCount: Number(e.target.value) })
+                          }
+                          className="w-full px-2.5 py-1.5 rounded-lg border border-indigo-300 bg-white font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-indigo-950 mb-1">
+                          Advancing Finalists
+                        </label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={100}
+                          value={createForm.leagueAdvancingSlots}
+                          onChange={(e) =>
+                            setCreateForm({ ...createForm, leagueAdvancingSlots: Number(e.target.value) })
+                          }
+                          className="w-full px-2.5 py-1.5 rounded-lg border border-indigo-300 bg-white font-mono"
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-indigo-950 mb-1">
+                        Elimination &amp; Winner Rules (Emailed/Messaged with Fixture)
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={createForm.leagueEliminationRule}
+                        onChange={(e) =>
+                          setCreateForm({ ...createForm, leagueEliminationRule: e.target.value })
+                        }
+                        className="w-full px-3 py-1.5 rounded-lg border border-indigo-300 bg-white text-xs"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Title & Game */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div className="sm:col-span-2">
@@ -882,7 +1387,7 @@ export default function OrganizerDashboardPage() {
               </div>
             </div>
 
-            {/* Format, Slots, Entry Fee & Prize Pool */}
+            {/* Format, Slots, Entry Mode & Prize Pool */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1.5">
@@ -890,12 +1395,13 @@ export default function OrganizerDashboardPage() {
                 </label>
                 <select
                   value={createForm.format}
-                  onChange={(e) => setCreateForm({ ...createForm, format: e.target.value as "solo" | "duo" | "squad" })}
+                  onChange={(e) => setCreateForm({ ...createForm, format: e.target.value as "1v1" | "solo" | "duo" | "squad" })}
                   className="w-full px-3 py-2.5 rounded-lg border border-slate-300 text-xs text-slate-900 bg-white"
                 >
                   <option value="squad">Squad (4 Players)</option>
                   <option value="duo">Duo (2 Players)</option>
                   <option value="solo">Solo (1 Player)</option>
+                  <option value="1v1">1v1 TDM</option>
                 </select>
               </div>
 
@@ -915,15 +1421,11 @@ export default function OrganizerDashboardPage() {
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  Entry Fee (₹)
+                  Entry Fee (India Legal)
                 </label>
-                <input
-                  type="number"
-                  min={0}
-                  value={createForm.entryFee}
-                  onChange={(e) => setCreateForm({ ...createForm, entryFee: Number(e.target.value) })}
-                  className="w-full px-3 py-2.5 rounded-lg border border-slate-300 text-xs text-slate-900 font-mono"
-                />
+                <div className="w-full px-3 py-2.5 rounded-lg border border-emerald-200 bg-emerald-50 text-xs text-emerald-800 font-mono font-bold">
+                  ₹0 (FREE ENTRY)
+                </div>
               </div>
 
               <div>
@@ -940,17 +1442,196 @@ export default function OrganizerDashboardPage() {
               </div>
             </div>
 
-            {/* Event Schedule */}
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                Event Schedule (Date &amp; Time)
-              </label>
-              <input
-                type="datetime-local"
-                value={createForm.eventDate}
-                onChange={(e) => setCreateForm({ ...createForm, eventDate: e.target.value })}
-                className="w-full px-3 py-2.5 rounded-lg border border-slate-300 text-xs text-slate-900"
-              />
+            {/* Public Match Mode & Optional Eligibility/Pass Gates (Hidden for Series Matches) */}
+            {createForm.visibility === "public" && (
+              <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-4">
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <span className="text-xs font-bold font-mono uppercase text-slate-800">
+                    {createForm.isMegaMatch || createForm.isLeagueTournament || createForm.matchType === "tdm_1v1"
+                      ? "Match Mode, Eligibility & Passes (Optional)"
+                      : "Match Mode (Open Series Match)"}
+                  </span>
+                  <span className="text-[11px] text-slate-500">
+                    {createForm.isMegaMatch || createForm.isLeagueTournament || createForm.matchType === "tdm_1v1"
+                      ? "Leave at 0 to start immediately with no requirements"
+                      : "Series Matches require 0 passes & 0 7-day requirements"}
+                  </span>
+                </div>
+
+                {createForm.isMegaMatch || createForm.isLeagueTournament || createForm.matchType === "tdm_1v1" ? (
+                  <>
+                    <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                          Match Mode
+                        </label>
+                        <select
+                          value={createForm.matchType}
+                          onChange={(e) => {
+                            const mt = e.target.value as "battle_royale" | "tdm_1v1" | "tdm_4v4";
+                            setCreateForm({
+                              ...createForm,
+                              matchType: mt,
+                              format: mt === "tdm_1v1" ? "1v1" : createForm.format === "1v1" ? "squad" : createForm.format,
+                              passCost: mt === "tdm_1v1" ? 5 : 0,
+                              maxSlots: mt === "tdm_1v1" ? 2 : createForm.maxSlots,
+                            });
+                          }}
+                          className="w-full px-2.5 py-2 rounded-lg border border-slate-300 text-xs bg-white text-slate-900"
+                        >
+                          <option value="battle_royale">Battle Royale</option>
+                          <option value="tdm_1v1">1v1 TDM (5 Passes)</option>
+                          <option value="tdm_4v4">4v4 TDM</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                          Min Matches (7d)
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          value={createForm.minMatchesLast7Days}
+                          onChange={(e) => setCreateForm({ ...createForm, minMatchesLast7Days: Number(e.target.value) })}
+                          className="w-full px-2.5 py-2 rounded-lg border border-slate-300 text-xs font-mono bg-white text-slate-900"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                          Min Avg Kills (7d)
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          step="0.5"
+                          value={createForm.minAvgKillsLast7Days}
+                          onChange={(e) => setCreateForm({ ...createForm, minAvgKillsLast7Days: Number(e.target.value) })}
+                          className="w-full px-2.5 py-2 rounded-lg border border-slate-300 text-xs font-mono bg-white text-slate-900"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                          Required Passes
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          value={createForm.passCost}
+                          onChange={(e) => setCreateForm({ ...createForm, passCost: Number(e.target.value) })}
+                          className="w-full px-2.5 py-2 rounded-lg border border-slate-300 text-xs font-mono bg-white text-amber-800 font-bold"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col sm:flex-row sm:items-center gap-4 text-xs">
+                      <label className="flex items-center gap-2 font-semibold text-slate-800 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={createForm.allowPassBypass}
+                          onChange={(e) => setCreateForm({ ...createForm, allowPassBypass: e.target.checked })}
+                        />
+                        <span>Allow High-Priority 5-Pass Bypass</span>
+                      </label>
+                    </div>
+                  </>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                        Match Mode
+                      </label>
+                      <select
+                        value={createForm.matchType}
+                        onChange={(e) => {
+                          const mt = e.target.value as "battle_royale" | "tdm_1v1" | "tdm_4v4";
+                          setCreateForm({
+                            ...createForm,
+                            matchType: mt,
+                            format: mt === "tdm_1v1" ? "1v1" : createForm.format === "1v1" ? "squad" : createForm.format,
+                            passCost: mt === "tdm_1v1" ? 5 : 0,
+                            maxSlots: mt === "tdm_1v1" ? 2 : createForm.maxSlots,
+                          });
+                        }}
+                        className="w-full px-2.5 py-2 rounded-lg border border-slate-300 text-xs bg-white text-slate-900"
+                      >
+                        <option value="battle_royale">Battle Royale (Series Match)</option>
+                        <option value="tdm_4v4">4v4 TDM (Series Match)</option>
+                        <option value="tdm_1v1">1v1 TDM (5 Passes)</option>
+                      </select>
+                    </div>
+                    <div className="sm:col-span-2 p-2.5 rounded-lg bg-cyan-50 border border-cyan-200 text-[11px] text-cyan-950 font-medium">
+                      ⚡ <strong>Series Match:</strong> Open free entry so every player can collect 7-day kills, matches &amp; Mega Match Series Key credits without restrictions.
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Event Schedule & Registration Window */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Registration Starting Date &amp; Time *
+                </label>
+                <input
+                  type="datetime-local"
+                  required
+                  value={createForm.registrationStart}
+                  onChange={(e) => setCreateForm({ ...createForm, registrationStart: e.target.value })}
+                  className="w-full px-3 py-2.5 rounded-lg border border-slate-300 text-xs font-mono text-slate-900"
+                />
+                <span className="text-[10px] text-slate-500 mt-1 block">
+                  Defaults to creation date &amp; time.
+                </span>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Registration Closing Date &amp; Time *
+                </label>
+                <input
+                  type="datetime-local"
+                  required
+                  min={createForm.registrationStart}
+                  max={createForm.eventDate}
+                  value={createForm.registrationEnd}
+                  onChange={(e) => setCreateForm({ ...createForm, registrationEnd: e.target.value })}
+                  className="w-full px-3 py-2.5 rounded-lg border border-slate-300 text-xs font-mono text-slate-900"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  {createForm.isLeagueTournament
+                    ? "Final Match Date & Time * (League Finale)"
+                    : "Event Schedule (Match Date & Time) *"}
+                </label>
+                <input
+                  type="datetime-local"
+                  required
+                  value={createForm.eventDate}
+                  onChange={(e) => {
+                    const nextEventDate = e.target.value;
+                    setCreateForm((prev) => ({
+                      ...prev,
+                      eventDate: nextEventDate,
+                      registrationEnd:
+                        prev.registrationEnd && new Date(prev.registrationEnd) > new Date(nextEventDate)
+                          ? nextEventDate
+                          : prev.registrationEnd,
+                    }));
+                  }}
+                  className="w-full px-3 py-2.5 rounded-lg border border-slate-300 text-xs font-mono text-slate-900"
+                />
+                {createForm.isLeagueTournament && (
+                  <span className="text-[10px] text-indigo-700 mt-1 block">
+                    Public league fixtures &amp; team match tables open automatically after registration closes and conclude on Final Match Day.
+                  </span>
+                )}
+              </div>
             </div>
 
             {/* Banner Artwork: Upload Image or URL */}
@@ -1559,6 +2240,16 @@ export default function OrganizerDashboardPage() {
                           <span>Public Fixture</span>
                           <ExternalLink className="h-3 w-3" />
                         </Link>
+
+                        {t.status !== "cancelled" && t.status !== "completed" && (
+                          <button
+                            type="button"
+                            onClick={() => handleCancelTournamentRefund(t._id, t.title)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 hover:bg-rose-100 text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
+                          >
+                            <span>Cancel &amp; Refund Passes</span>
+                          </button>
+                        )}
                       </div>
                     </div>
 
@@ -2389,6 +3080,446 @@ export default function OrganizerDashboardPage() {
               <span>Save Profile &amp; UPI ID</span>
             </button>
           </form>
+        </div>
+      )}
+
+      {/* TAB: MEGA SERIES & LEAGUE FIXTURE ENGINE */}
+      {activeTab === "mega_series" && (
+        <div className="space-y-6">
+          {/* LEAGUE TOURNAMENT FIXTURE & ELIMINATION GENERATOR */}
+          <div className="bg-white rounded-2xl border border-indigo-200 p-6 shadow-sm space-y-5">
+            <div className="border-b border-slate-100 pb-4">
+              <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                <Users className="h-5 w-5 text-indigo-600" />
+                <span>League Tournament: Auto-Fixture &amp; Email/WhatsApp Scheduler</span>
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Every player registers before the closing date. After registration ends, generate balanced League &amp; Elimination fixtures and email + WhatsApp all registered users their schedule and elimination/winner rules.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+              <div className="md:col-span-2">
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Select League Tournament
+                </label>
+                <select
+                  value={selectedLeagueId}
+                  onChange={(e) => {
+                    setSelectedLeagueId(e.target.value);
+                    setLeagueRuleOverride("");
+                    loadLeaguePreview(e.target.value);
+                  }}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs bg-white text-slate-900"
+                >
+                  <option value="">-- Choose a League Tournament --</option>
+                  {tournaments.filter((t) => t.isLeagueTournament).map((t) => (
+                    <option key={t._id} value={t._id}>
+                      {t.title} ({t.registeredSlots} Registered)
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Groups (0 = Auto)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  value={leagueGroupsOverride}
+                  onChange={(e) => setLeagueGroupsOverride(Number(e.target.value))}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Advancing Finalists
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  value={leagueAdvancingOverride}
+                  onChange={(e) => setLeagueAdvancingOverride(Number(e.target.value))}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs font-mono"
+                />
+              </div>
+            </div>
+
+            {selectedLeagueId && (
+              <div className="space-y-4">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Match Interval (Minutes)
+                    </label>
+                    <input
+                      type="number"
+                      min={15}
+                      value={leagueIntervalMins}
+                      onChange={(e) => setLeagueIntervalMins(Number(e.target.value))}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs font-mono"
+                    />
+                  </div>
+                  <div className="md:col-span-2">
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Elimination &amp; Winner Rules (Sent via Mail &amp; WhatsApp)
+                    </label>
+                    <input
+                      type="text"
+                      value={leagueRuleOverride}
+                      onChange={(e) => setLeagueRuleOverride(e.target.value)}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-xl bg-indigo-50/70 border border-indigo-200 text-xs">
+                  <div className="space-y-0.5">
+                    <div>
+                      Registered: <strong>{leaguePreview?.preview?.totalRegistered ?? 0}</strong> |{" "}
+                      Groups: <strong>{leaguePreview?.preview?.groupsCount ?? 0}</strong> |{" "}
+                      Advancing: <strong className="text-emerald-700">{leaguePreview?.preview?.advancingSlotsTotal ?? 0}</strong> |{" "}
+                      Eliminated: <strong className="text-rose-700">{leaguePreview?.preview?.totalEliminatedInLeagueStage ?? 0}</strong>
+                    </div>
+                    <label className="inline-flex items-center gap-1.5 text-[11px] text-indigo-900 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={leagueForceEarly}
+                        onChange={(e) => setLeagueForceEarly(e.target.checked)}
+                      />
+                      <span>Allow generating before registration closing date</span>
+                    </label>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => loadLeaguePreview(selectedLeagueId)}
+                      disabled={leagueLoading}
+                      className="px-3 py-2 rounded-lg bg-white border border-indigo-300 text-indigo-900 font-semibold cursor-pointer"
+                    >
+                      Refresh Preview
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleGenerateLeagueFixtures}
+                      disabled={leagueLoading}
+                      className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-bold cursor-pointer disabled:opacity-50"
+                    >
+                      {leagueLoading ? "Generating..." : "Create Fixtures & Mail/WA All Players"}
+                    </button>
+                  </div>
+                </div>
+
+                {leaguePreview?.preview?.fixtures?.length > 0 && (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {leaguePreview.preview.fixtures.map((fx: any, idx: number) => (
+                      <div key={idx} className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-1">
+                        <div className="flex items-center justify-between font-bold text-slate-900">
+                          <span>{fx.groupLabel}</span>
+                          <span className="font-mono text-[11px] text-indigo-700">
+                            {fx.advancingSlots} Adv / {fx.eliminationCount} Elim
+                          </span>
+                        </div>
+                        <div className="text-[11px] font-mono text-slate-500">
+                          Kickoff: {new Date(fx.scheduledAt).toLocaleString("en-IN")}
+                        </div>
+                        <div className="text-[11px] text-slate-700">
+                          {fx.teams.map((tm: any) => tm.teamName).join(", ")}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {leaguePreview?.existingMatches?.length > 0 && (
+                  <div className="space-y-2 pt-2 border-t border-slate-100">
+                    <span className="text-[10px] font-mono uppercase font-bold text-slate-600 block">
+                      Published League Fixtures ({leaguePreview.existingMatches.length})
+                    </span>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                      {leaguePreview.existingMatches.map((m: any) => (
+                        <div key={m._id} className="p-3 rounded-lg bg-white border border-slate-200 flex items-center justify-between gap-2 text-xs">
+                          <div>
+                            <div className="font-bold text-slate-900">{m.groupLabel}</div>
+                            <div className="text-[11px] font-mono text-slate-500">
+                              {new Date(m.scheduledAt).toLocaleString("en-IN")} • {m.status}
+                            </div>
+                          </div>
+                          {m.status !== "completed" && (
+                            <button
+                              type="button"
+                              onClick={() => handleFinalizeLeagueMatch(m, false)}
+                              className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] shrink-0 cursor-pointer"
+                            >
+                              Advance Top {m.advancingSlots}
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-6">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-100 pb-4">
+            <div>
+              <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                <Trophy className="h-5 w-5 text-amber-500" />
+                <span>Mega Match Series, Key Code Counter &amp; Overflow Elimination Fixtures</span>
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Audit Series Key Codes, update manual Kills &amp; Points, send daily Email/WhatsApp reminders, and generate Play-In / Group League fixtures 1 day prior when more than maxSlots teams qualify.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleSendDailyReminders}
+              disabled={sendingReminders}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold uppercase tracking-wider shadow-xs disabled:opacity-50 cursor-pointer shrink-0"
+            >
+              <Send className="h-3.5 w-3.5" />
+              <span>{sendingReminders ? "Dispatching..." : "Send Daily Email & WA Reminders"}</span>
+            </button>
+          </div>
+
+          {/* Select Mega Match + Search */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div className="md:col-span-2">
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Select Mega Match Event
+              </label>
+              <select
+                value={selectedMegaId}
+                onChange={(e) => {
+                  setSelectedMegaId(e.target.value);
+                  loadMegaSeriesData(e.target.value);
+                }}
+                className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs bg-white text-slate-900"
+              >
+                <option value="">-- Choose a Mega Match Tournament --</option>
+                {tournaments.filter((t) => t.isMegaMatch).map((t) => (
+                  <option key={t._id} value={t._id}>
+                    {t.title} (Max Slots: {t.maxSlots} • Target: {t.seriesRequiredMatches || 7}M)
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Search by Series Key Code / Team
+              </label>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={megaSearchKey}
+                  onChange={(e) => setMegaSearchKey(e.target.value)}
+                  placeholder="e.g. MS-7X92K"
+                  className="flex-1 px-3 py-2 rounded-lg border border-slate-300 text-xs font-mono uppercase"
+                />
+                <button
+                  type="button"
+                  onClick={() => loadMegaSeriesData(selectedMegaId, megaSearchKey)}
+                  className="px-3 py-2 rounded-lg bg-slate-900 text-white text-xs font-bold cursor-pointer"
+                >
+                  Filter
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {selectedMegaId && (
+            <div className="space-y-6">
+              {/* Overflow Plan Preview & Generator */}
+              {overflowPreview?.preview && (
+                <div className="p-4 rounded-xl border border-amber-200 bg-amber-50/50 space-y-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                      <h3 className="text-xs font-bold font-mono uppercase text-amber-950">
+                        1-Day-Before Overflow League &amp; Elimination Engine
+                      </h3>
+                      <p className="text-xs text-slate-700 mt-0.5">
+                        Qualified Teams: <strong>{overflowPreview.preview.totalQualified}</strong> | Lobby Max Slots:{" "}
+                        <strong>{overflowPreview.preview.maxSlots}</strong> | Extra Teams to Eliminate:{" "}
+                        <strong className="text-rose-700">{overflowPreview.preview.extraTeamsToEliminate}</strong>
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <select
+                        value={overflowStrategy}
+                        onChange={(e) => setOverflowStrategy(e.target.value as "play_in_eliminator" | "multi_group_league")}
+                        className="px-2.5 py-1.5 rounded-lg border border-amber-300 bg-white text-xs font-semibold"
+                      >
+                        <option value="play_in_eliminator">Play-In Eliminator (1..10+ Extra)</option>
+                        <option value="multi_group_league">Multi-Group League Heats</option>
+                      </select>
+
+                      <label className="flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={includeInProgressOverflow}
+                          onChange={(e) => setIncludeInProgressOverflow(e.target.checked)}
+                        />
+                        <span>Include In-Progress</span>
+                      </label>
+
+                      <button
+                        type="button"
+                        onClick={() => loadMegaSeriesData(selectedMegaId)}
+                        className="px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-xs font-semibold cursor-pointer"
+                      >
+                        Preview Plan
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handlePublishOverflowSchedule}
+                        className="px-3.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold cursor-pointer"
+                      >
+                        Publish Schedule &amp; Notify
+                      </button>
+                    </div>
+                  </div>
+
+                  {overflowPreview.preview.fixtures?.length > 0 && (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      {overflowPreview.preview.fixtures.map((fx: any, idx: number) => (
+                        <div key={idx} className="p-3 rounded-lg bg-white border border-amber-200 text-xs space-y-1.5">
+                          <div className="flex items-center justify-between font-bold text-slate-900">
+                            <span>{fx.groupLabel}</span>
+                            <span className="text-[11px] font-mono text-rose-700">
+                              {fx.advancingSlots} Advance / {fx.eliminationCount} Eliminated
+                            </span>
+                          </div>
+                          <div className="text-[11px] font-mono text-slate-600">
+                            {fx.teams.map((tm: any) => `${tm.teamName} (${tm.seriesKeyCode})`).join(", ")}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {overflowPreview.existingMatches?.length > 0 && (
+                    <div className="pt-3 border-t border-amber-200/70 space-y-2">
+                      <span className="text-[10px] font-mono uppercase font-bold text-amber-900 block">
+                        Published Overflow Fixtures ({overflowPreview.overflowStatus})
+                      </span>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                        {overflowPreview.existingMatches.map((m: any) => (
+                          <div key={m._id} className="p-3 rounded-lg bg-white border border-slate-200 flex items-center justify-between gap-2 text-xs">
+                            <div>
+                              <div className="font-bold text-slate-900">{m.groupLabel}</div>
+                              <div className="text-[11px] font-mono text-slate-500">
+                                {m.advancingSlots} Advance • {m.eliminationCount} Eliminated • Status: {m.status}
+                              </div>
+                            </div>
+                            {m.status !== "completed" && (
+                              <button
+                                type="button"
+                                onClick={() => handleFinalizeOverflowMatch(m)}
+                                className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] shrink-0 cursor-pointer"
+                              >
+                                Finalize Top {m.advancingSlots}
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Enrolled Teams & Manual Kills/Matches Counter */}
+              <div className="space-y-2">
+                <h3 className="text-xs font-bold font-mono uppercase text-slate-700">
+                  Enrolled Series Players ({megaEnrollments.length})
+                </h3>
+                {megaLoading ? (
+                  <div className="text-xs text-slate-500 font-mono">Loading Mega Match enrollments...</div>
+                ) : megaEnrollments.length === 0 ? (
+                  <div className="p-6 rounded-xl border border-dashed border-slate-200 text-center text-xs text-slate-500">
+                    No players enrolled in this Mega Match series yet.
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {megaEnrollments.map((enr: any) => (
+                      <div
+                        key={enr._id}
+                        className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 flex flex-col lg:flex-row lg:items-center justify-between gap-3 text-xs"
+                      >
+                        <div>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-mono font-extrabold text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded">
+                              {enr.seriesKeyCode}
+                            </span>
+                            <strong className="text-slate-900">{enr.teamName}</strong>
+                            <span className="text-slate-500 font-mono">@{enr.user?.username}</span>
+                            <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-700">
+                              {enr.assignedGroup || enr.status}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <label className="text-[11px] font-mono text-slate-600">
+                            Matches:
+                            <input
+                              type="number"
+                              min={0}
+                              defaultValue={enr.seriesMatchesCounted}
+                              id={`matches_${enr._id}`}
+                              className="ml-1 w-14 px-2 py-1 rounded border border-slate-300 bg-white font-mono"
+                            />
+                          </label>
+                          <label className="text-[11px] font-mono text-slate-600">
+                            Kills:
+                            <input
+                              type="number"
+                              min={0}
+                              defaultValue={enr.seriesKills}
+                              id={`kills_${enr._id}`}
+                              className="ml-1 w-14 px-2 py-1 rounded border border-slate-300 bg-white font-mono"
+                            />
+                          </label>
+                          <label className="text-[11px] font-mono text-slate-600">
+                            Pts:
+                            <input
+                              type="number"
+                              min={0}
+                              defaultValue={enr.seriesPoints}
+                              id={`pts_${enr._id}`}
+                              className="ml-1 w-14 px-2 py-1 rounded border border-slate-300 bg-white font-mono"
+                            />
+                          </label>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const mVal = Number((document.getElementById(`matches_${enr._id}`) as HTMLInputElement)?.value || 0);
+                              const kVal = Number((document.getElementById(`kills_${enr._id}`) as HTMLInputElement)?.value || 0);
+                              const pVal = Number((document.getElementById(`pts_${enr._id}`) as HTMLInputElement)?.value || 0);
+                              handleUpdateSeriesProgress(enr._id, mVal, kVal, pVal, true);
+                            }}
+                            className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-emerald-600 text-white font-bold text-[11px] cursor-pointer"
+                          >
+                            Save &amp; Notify
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+          </div>
         </div>
       )}
     </div>

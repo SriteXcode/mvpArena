@@ -26,6 +26,29 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // Prevent duplicate accounts sharing the same WhatsApp number (anti-referral-farming)
+    if (purpose === "registration") {
+      const last10 = formatted.slice(-10);
+      const existingPhoneUser = await User.findOne({
+        $or: [
+          { whatsappNumber: formatted },
+          { whatsappNumber: { $regex: `${last10}$` } },
+        ],
+      })
+        .select("_id")
+        .lean();
+
+      if (existingPhoneUser) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: "This WhatsApp number is already registered with another athlete account.",
+          },
+          { status: 409 }
+        );
+      }
+    }
+
     // If purpose is password_reset, verify that an account with this number or email exists
     if (purpose === "password_reset") {
       const existingUser = await User.findOne({

@@ -57,13 +57,29 @@ interface TournamentApiItem {
   title: string;
   slug: string;
   game: "bgmi" | "freefire";
-  format: "solo" | "duo" | "squad";
+  matchType?: "battle_royale" | "tdm_1v1" | "tdm_4v4";
+  format: "1v1" | "solo" | "duo" | "squad";
   organizer?: { orgName?: string };
   bannerUrl?: string;
   entryFee: number;
   prizePool: number;
+  passCost?: number;
+  allowPassBypass?: boolean;
+  bypassPassCost?: number;
+  eligibility?: { minMatchesLast7Days: number; minAvgKillsLast7Days: number };
+  isMegaMatch?: boolean;
+  seriesRequiredMatches?: number;
+  isLeagueTournament?: boolean;
+  leagueConfig?: {
+    lobbySize: number;
+    groupsCount: number;
+    advancingSlots: number;
+    eliminationRule: string;
+    fixturesGenerated: boolean;
+  };
   maxSlots: number;
   registeredSlots: number;
+  registrationEnd?: string;
   tournamentDate: string;
   status: "registration_open" | "live" | "completed";
   rules: string;
@@ -181,15 +197,31 @@ export default function HomePage() {
               title: t.title,
               slug: t.slug,
               game: t.game,
+              matchType: t.matchType || "battle_royale",
               format: t.format,
               organizerName: t.organizer?.orgName || "Nova Esports Hub",
               organizerVerified: true,
               bannerUrl: t.bannerUrl || "https://images.unsplash.com/photo-1542751371-adc38448a05e?w=800",
-              entryFee: t.entryFee,
+              entryFee: 0,
               prizePool: t.prizePool,
+              passCost: t.passCost || 0,
+              allowPassBypass: t.allowPassBypass,
+              bypassPassCost: t.bypassPassCost || 5,
+              eligibility: t.eligibility,
+              isMegaMatch: Boolean(t.isMegaMatch),
+              seriesRequiredMatches: t.seriesRequiredMatches || 7,
+              isLeagueTournament: Boolean(t.isLeagueTournament),
+              leagueConfig: t.leagueConfig,
               maxSlots: t.maxSlots,
               registeredSlots: t.registeredSlots,
-              registrationEnd: "Today, 6:00 PM",
+              registrationEnd: t.registrationEnd
+                ? new Date(t.registrationEnd).toLocaleDateString("en-IN", {
+                    month: "short",
+                    day: "numeric",
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })
+                : "10 Min Before Match",
               tournamentDate: formattedDate,
               rawDate: t.tournamentDate,
               status: t.status,

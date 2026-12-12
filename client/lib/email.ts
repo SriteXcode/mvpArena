@@ -3,13 +3,18 @@ import nodemailer from "nodemailer";
 export interface SendEmailPayload {
   to: string | string[];
   subject: string;
-  type: "password_reset" | "campaign" | "custom";
+  type: "password_reset" | "campaign" | "mega_series" | "custom";
   templateParams: {
     name?: string;
     resetUrl?: string;
     resetToken?: string;
     campaignTitle?: string;
     campaignBody?: string;
+    seriesKeyCode?: string;
+    matchesCounted?: number;
+    requiredMatches?: number;
+    seriesKills?: number;
+    assignedGroup?: string;
     ctaUrl?: string;
     ctaText?: string;
   };
@@ -83,6 +88,49 @@ export function generateEmailHtml(payload: SendEmailPayload): string {
           <div style="text-align: center; margin: 28px 0;">
             <a href="${templateParams.ctaUrl}" style="background-color: #059669; color: #ffffff; padding: 13px 32px; font-size: 14px; font-weight: 700; text-decoration: none; border-radius: 8px; display: inline-block; text-transform: uppercase; letter-spacing: 1px; font-family: monospace; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);">
               ${templateParams.ctaText || "Enter Arena"} &rarr;
+            </a>
+          </div>
+          `
+            : ""
+        }
+      </div>
+    `;
+  } else if (type === "mega_series") {
+    bodyContent = `
+      <div style="padding: 24px 0;">
+        <span style="background-color: #fef3c7; border: 1px solid #fcd34d; color: #92400e; font-size: 11px; font-weight: 700; padding: 4px 10px; border-radius: 9999px; text-transform: uppercase; font-family: monospace;">
+          MEGA MATCH SERIES UPDATE
+        </span>
+        <h2 style="color: #0f172a; font-size: 20px; font-weight: 800; margin: 16px 0 12px; font-family: monospace;">
+          ${templateParams.campaignTitle || subject}
+        </h2>
+        ${
+          templateParams.seriesKeyCode
+            ? `
+          <div style="background-color: #ecfdf5; border: 1px solid #6ee7b7; border-radius: 10px; padding: 16px; text-align: center; margin: 18px 0;">
+            <span style="font-size: 11px; text-transform: uppercase; color: #047857; font-family: monospace; display: block; margin-bottom: 4px;">
+              Your Mega Series Key Code
+            </span>
+            <span style="font-size: 24px; font-weight: 800; letter-spacing: 4px; color: #064e3b; font-family: monospace;">
+              ${templateParams.seriesKeyCode}
+            </span>
+            <div style="margin-top: 8px; font-size: 12px; color: #065f46; font-family: monospace;">
+              Matches Counted: <strong>${templateParams.matchesCounted ?? 0} / ${templateParams.requiredMatches ?? 7}</strong> &bull; Kills: <strong>${templateParams.seriesKills ?? 0}</strong>
+              ${templateParams.assignedGroup ? `<br/>Bracket: <strong>${templateParams.assignedGroup}</strong>` : ""}
+            </div>
+          </div>
+          `
+            : ""
+        }
+        <div style="color: #334155; font-size: 14px; line-height: 1.7; margin-bottom: 24px; white-space: pre-line;">
+          ${templateParams.campaignBody || ""}
+        </div>
+        ${
+          templateParams.ctaUrl
+            ? `
+          <div style="text-align: center; margin: 24px 0;">
+            <a href="${templateParams.ctaUrl}" style="background-color: #059669; color: #ffffff; padding: 12px 28px; font-size: 13px; font-weight: 700; text-decoration: none; border-radius: 8px; display: inline-block; text-transform: uppercase; letter-spacing: 1px; font-family: monospace;">
+              ${templateParams.ctaText || "Open Mega Match Lobby"} &rarr;
             </a>
           </div>
           `

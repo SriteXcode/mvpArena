@@ -8,6 +8,10 @@ export interface WhatsAppMessagePayload {
     | "game_invite"
     | "winning_message"
     | "result_verified"
+    | "mega_series_enrolled"
+    | "mega_series_reminder"
+    | "mega_fixture_update"
+    | "league_fixture_schedule"
     | "template_test"
     | "custom_text";
   templateParams: {
@@ -27,6 +31,12 @@ export interface WhatsAppMessagePayload {
     prizeAmount?: number | string;
     lobbyUrl?: string;
     inviteUrl?: string;
+    seriesKeyCode?: string;
+    matchesCounted?: number;
+    requiredMatches?: number;
+    seriesKills?: number;
+    assignedGroup?: string;
+    fixtureNote?: string;
     templateName?: string;
     templateLanguage?: string;
     templateBodyParameters?: string[];
@@ -130,6 +140,48 @@ export async function sendWhatsAppMessage(
         `🎯 Eliminations: *${templateParams.eliminations}*\n` +
         `⭐ Points Awarded: *${templateParams.totalPoints}*\n\n` +
         `Standings have been officially updated on MVP Arena.`;
+      break;
+
+    case "mega_series_enrolled":
+      messageText =
+        `🔥 *MEGA MATCH SERIES ENROLLED* 🔥\n\n` +
+        `Athlete: *${templateParams.playerName || "Player"}*\n` +
+        `Mega Event: *${templateParams.tournamentName || "Mega Championship"}*\n` +
+        `🔑 *Your Series Key Code:* *${templateParams.seriesKeyCode}*\n` +
+        `🎯 Target Matches: *0 / ${templateParams.requiredMatches || 7}*\n\n` +
+        `Attach this Series Key Code before starting any match so organizers & admins can count your matches toward qualification!`;
+      break;
+
+    case "mega_series_reminder":
+      messageText =
+        `⏰ *DAILY MEGA MATCH REMINDER* ⏰\n\n` +
+        `Event: *${templateParams.tournamentName || "Mega Championship"}*\n` +
+        `🔑 Series Key Code: *${templateParams.seriesKeyCode}*\n` +
+        `📈 Matches Counted: *${templateParams.matchesCounted ?? 0} / ${templateParams.requiredMatches ?? 7}*\n` +
+        `🎯 Confirmed Series Kills: *${templateParams.seriesKills ?? 0}*\n` +
+        (templateParams.assignedGroup ? `🏟️ Assigned Bracket: *${templateParams.assignedGroup}*\n` : "") +
+        (templateParams.matchStartTime ? `📅 Final Lock / Kickoff: *${templateParams.matchStartTime}*\n\n` : "\n") +
+        `${templateParams.fixtureNote || "Use your Series Key Code when enrolling in today's matches!"}`;
+      break;
+
+    case "mega_fixture_update":
+      messageText =
+        `🏟️ *MEGA MATCH FIXTURE SCHEDULED* 🏟️\n\n` +
+        `Event: *${templateParams.tournamentName || "Mega Championship"}*\n` +
+        `🔑 Series Key Code: *${templateParams.seriesKeyCode}*\n` +
+        `📋 Assignment: *${templateParams.assignedGroup || "Qualified Bracket"}*\n\n` +
+        `${templateParams.fixtureNote || "Check your tournament lobby on MVP Arena for match timings and Room ID."}`;
+      break;
+
+    case "league_fixture_schedule":
+      messageText =
+        `🏟️ *LEAGUE & ELIMINATION SCHEDULE* 🏟️\n\n` +
+        `Athlete/Team: *${templateParams.teamName || templateParams.playerName || "Player"}*\n` +
+        `Tournament: *${templateParams.tournamentName || "League Championship"}*\n` +
+        `📋 Group / Match: *${templateParams.assignedGroup || "League Fixture"}*\n` +
+        `⏰ Scheduled Kickoff: *${templateParams.matchStartTime || "Check Dashboard"}*\n\n` +
+        `📜 *Elimination & Winner Rules:*\n${templateParams.fixtureNote || "Top teams advance to Grand Final based on placement + kill points."}\n\n` +
+        `📲 Lobby Link: ${templateParams.lobbyUrl || "https://mvparena.gg/tournaments"}`;
       break;
 
     case "custom_text":

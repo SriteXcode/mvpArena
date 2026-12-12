@@ -163,6 +163,16 @@ export default function Navbar() {
         <div className="flex-1 flex items-center justify-end gap-2.5">
           {user ? (
             <>
+              {/* Arena Pass Balance Pill */}
+              <Link
+                href="/profile#passes"
+                className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-mono font-bold transition-colors shadow-2xs"
+                title="Arena Passes — Earn via referrals, spend 5 Passes for 1v1 TDM or High-Priority entry"
+              >
+                <span>🎫</span>
+                <span>{user.passBalance ?? 0} Passes</span>
+              </Link>
+
               {/* Notification Bell */}
               <div ref={notificationsRef} className="relative">
                 <button

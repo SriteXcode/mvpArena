@@ -8,6 +8,13 @@ export interface IMatch extends Document {
   roomPassword?: string;
   credentialsReleasedAt?: Date;
   status: "scheduled" | "live" | "completed" | "cancelled";
+  stage: "standard" | "play_in_eliminator" | "group_heat" | "grand_final";
+  groupLabel?: string;
+  advancingSlots?: number;
+  eliminationCount?: number;
+  eliminationRuleText?: string;
+  participatingEnrollments?: mongoose.Types.ObjectId[];
+  participatingRegistrations?: mongoose.Types.ObjectId[];
   createdAt: Date;
   updatedAt: Date;
 }
@@ -26,6 +33,18 @@ const MatchSchema = new Schema<IMatch>(
       default: "scheduled",
       index: true,
     },
+    stage: {
+      type: String,
+      enum: ["standard", "play_in_eliminator", "group_heat", "grand_final"],
+      default: "standard",
+      index: true,
+    },
+    groupLabel: { type: String, default: "" },
+    advancingSlots: { type: Number, default: 0 },
+    eliminationCount: { type: Number, default: 0 },
+    eliminationRuleText: { type: String, default: "" },
+    participatingEnrollments: [{ type: Schema.Types.ObjectId, ref: "MegaMatchEnrollment" }],
+    participatingRegistrations: [{ type: Schema.Types.ObjectId, ref: "TournamentRegistration" }],
   },
   { timestamps: true }
 );

@@ -258,7 +258,7 @@ export default function StreamsPage() {
                             Prize Pool: <strong className="text-amber-400 font-mono">{formatINR(t.prizePool || 0)}</strong>
                           </span>
                           <span>
-                            Entry: <strong className="text-slate-200">{t.entryFee === 0 ? "FREE" : `₹${t.entryFee}`}</strong>
+                            Entry: <strong className="text-emerald-400">FREE</strong>
                           </span>
                           <span>
                             Slots: <strong className="text-emerald-400">{t.registeredSlots || 0}/{t.maxSlots ? t.maxSlots : "Open"}</strong>

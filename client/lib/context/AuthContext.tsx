@@ -14,6 +14,11 @@ export interface AuthUser {
   upiId?: string;
   gameProfiles?: Array<{ game: string; gameId: string; inGameName: string; verified?: boolean }>;
   hasGameId?: boolean;
+  passBalance?: number;
+  totalPassesEarned?: number;
+  referralCode?: string;
+  referralRewardStatus?: string;
+  referralExpiresAt?: string | null;
 }
 
 export interface ProfileCompletionStats {
@@ -51,6 +56,7 @@ interface AuthContextType {
     email: string;
     password: string;
     whatsappNumber?: string;
+    referralCode?: string;
     role?: "player" | "organizer";
   }) => Promise<{ success: boolean; error?: string; user?: AuthUser }>;
   logout: () => Promise<void>;
@@ -129,10 +135,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  // Check URL query param for ?auth=login or ?auth=register
+  // Check URL query param for ?auth=login or ?auth=register and capture ?ref=CODE
   useEffect(() => {
     if (typeof window !== "undefined") {
       const params = new URLSearchParams(window.location.search);
+      const refParam = params.get("ref") || params.get("referralCode");
+      if (refParam && refParam.trim()) {
+        try {
+          localStorage.setItem("mvp_ref_code", refParam.trim().toUpperCase());
+        } catch {}
+      }
       const authParam = params.get("auth");
       if (authParam === "login" || authParam === "register") {
         setTimeout(() => {
@@ -198,6 +210,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     email: string;
     password: string;
     whatsappNumber?: string;
+    referralCode?: string;
     role?: "player" | "organizer";
   }) => {
     try {
@@ -209,6 +222,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const data = await res.json();
       if (data.success && data.user) {
         setUser(data.user);
+        try {
+          localStorage.removeItem("mvp_ref_code");
+        } catch {}
         return { success: true };
       }
       return { success: false, error: data.error || "Registration failed" };

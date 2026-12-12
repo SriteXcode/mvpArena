@@ -7,6 +7,8 @@ import User from "@/models/User";
 import Notification from "@/models/Notification";
 import GameInvite from "@/models/GameInvite";
 import { getCurrentUser } from "@/lib/auth";
+import { assertUniqueGameProfile } from "@/lib/gameProfiles";
+import { markReferralEnrolled } from "@/lib/passes";
 
 export async function POST(
   request: Request,
@@ -76,6 +78,19 @@ export async function POST(
     const tournamentDoc = await Tournament.findById(id);
     const tournamentTitle = tournamentDoc?.title || "Tournament";
 
+    if (tournamentDoc?.tournamentDate && Date.now() >= new Date(tournamentDoc.tournamentDate).getTime()) {
+      return NextResponse.json(
+        { success: false, message: "Registration is closed because the scheduled match date has passed." },
+        { status: 400 }
+      );
+    }
+    if (tournamentDoc?.registrationEnd && Date.now() >= new Date(tournamentDoc.registrationEnd).getTime()) {
+      return NextResponse.json(
+        { success: false, message: "Registration closing deadline has passed." },
+        { status: 400 }
+      );
+    }
+
     if (action === "accept") {
       const member = registration.members[memberIndex];
       member.status = "confirmed";
@@ -89,12 +104,13 @@ export async function POST(
         member.inGameName = inGameName.trim();
       }
 
-      // Check if user has game profile for this game; if not, add it
+      // Check if user has game profile for this game; if not, add it (enforcing unique UID)
       if (tournamentDoc?.game && member.gameId) {
         try {
           const userDoc = await User.findById(currentUser.userId);
           const hasProfile = userDoc?.gameProfiles?.some((gp: any) => gp.game === tournamentDoc.game);
           if (userDoc && !hasProfile) {
+            await assertUniqueGameProfile(currentUser.userId, tournamentDoc.game, member.gameId);
             userDoc.gameProfiles.push({
               game: tournamentDoc.game as "bgmi" | "freefire",
               gameId: member.gameId,
@@ -109,6 +125,12 @@ export async function POST(
       }
 
       await registration.save();
+
+      await markReferralEnrolled({
+        userId: currentUser.userId,
+        tournamentId: id,
+        visibility: tournamentDoc?.visibility,
+      });
 
       // Update GameInvite record if exists
       await GameInvite.updateMany(

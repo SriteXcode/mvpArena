@@ -41,11 +41,24 @@ export default function AuthModal() {
   const [regEmail, setRegEmail] = useState("");
   const [regPassword, setRegPassword] = useState("");
   const [regWhatsapp, setRegWhatsapp] = useState("+91 ");
+  const [regReferralCode, setRegReferralCode] = useState("");
   const [regOtp, setRegOtp] = useState("");
   const [regOtpSent, setRegOtpSent] = useState(false);
   const [regOtpVerified, setRegOtpVerified] = useState(false);
   const [sendingRegOtp, setSendingRegOtp] = useState(false);
   const [verifyingRegOtp, setVerifyingRegOtp] = useState(false);
+
+  useEffect(() => {
+    if (typeof window !== "undefined" && authModalOpen) {
+      const params = new URLSearchParams(window.location.search);
+      const urlRef = params.get("ref") || params.get("referralCode");
+      const storedRef = localStorage.getItem("mvp_ref_code");
+      const activeRef = (urlRef || storedRef || "").trim().toUpperCase();
+      if (activeRef && !regReferralCode) {
+        setRegReferralCode(activeRef);
+      }
+    }
+  }, [authModalOpen]);
 
   // Forgot password state
   const [forgotChannel, setForgotChannel] = useState<"whatsapp" | "email">("whatsapp");
@@ -141,6 +154,11 @@ export default function AuthModal() {
       return;
     }
 
+    if (!regOtpVerified) {
+      setError("Please verify your unique WhatsApp number via OTP before registering.");
+      return;
+    }
+
     setLoading(true);
 
     const res = await register({
@@ -149,6 +167,7 @@ export default function AuthModal() {
       email: regEmail.trim(),
       password: regPassword,
       whatsappNumber: regWhatsapp,
+      referralCode: regReferralCode.trim().toUpperCase() || undefined,
       role: "player",
     });
     setLoading(false);
@@ -978,6 +997,29 @@ export default function AuthModal() {
                   </div>
                 </div>
               )}
+
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Referral Code (Optional)
+                  </label>
+                  <span className="text-[10px] font-mono text-amber-700">
+                    24h First-Match Pass Reward
+                  </span>
+                </div>
+                <input
+                  type="text"
+                  value={regReferralCode}
+                  onChange={(e) => setRegReferralCode(e.target.value.toUpperCase())}
+                  placeholder="e.g. ARJU4812"
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-mono uppercase text-slate-900 placeholder-slate-400 focus:outline-none focus:border-emerald-600 shadow-xs"
+                />
+                {regReferralCode.trim() && (
+                  <p className="text-[11px] text-emerald-700 mt-1">
+                    Enroll &amp; play your first public match within 24 hours so your friend earns +1 Arena Pass!
+                  </p>
+                )}
+              </div>
 
               <button
                 type="submit"

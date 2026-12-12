@@ -6,6 +6,7 @@ import TournamentRegistration from "@/models/TournamentRegistration";
 import { requireRole, getCurrentUser } from "@/lib/auth";
 import { sendWhatsAppMessage } from "@/lib/whatsapp";
 import { dispatchRoomCredentialsPush } from "@/lib/webpush";
+import { refundPassesForCancelledTournament } from "@/lib/passes";
 
 export async function GET(
   request: Request,
@@ -140,15 +141,36 @@ export async function PATCH(
   try {
     try {
       await requireRole(["organizer", "super_admin"]);
-    } catch {
-      // In local dev/testing allow stream update to proceed
+    } catch (authErr) {
+      return NextResponse.json(
+        { success: false, error: (authErr as Error).message || "Organizer authorization required" },
+        { status: 403 }
+      );
     }
 
     await connectToDatabase();
     const { id } = await params;
     const body = await request.json();
 
-    const updateFields: Record<string, unknown> = {};
+    let existing = null;
+    if (mongoose.Types.ObjectId.isValid(id)) {
+      existing = await Tournament.findById(id);
+    }
+    if (!existing) {
+      existing = await Tournament.findOne({ slug: id });
+    }
+    if (!existing) {
+      existing = await Tournament.findOne({ title: { $regex: new RegExp(`^${id}$`, "i") } });
+    }
+    if (!existing) {
+      existing = await Tournament.findOne({ slug: { $regex: new RegExp(`^${id}`, "i") } });
+    }
+    if (!existing) {
+      return NextResponse.json({ success: false, error: "Tournament not found" }, { status: 404 });
+    }
+
+    const previousStatus = existing.status;
+    const updateFields: Record<string, unknown> = { entryFee: 0 };
     if (body.youtubeStreamUrl !== undefined) {
       updateFields.youtubeStreamUrl = body.youtubeStreamUrl;
       updateFields.streamUrl = body.youtubeStreamUrl;
@@ -163,32 +185,25 @@ export async function PATCH(
     if (body.rules !== undefined) updateFields.rules = body.rules;
     if (body.codeOfConduct !== undefined) updateFields.codeOfConduct = body.codeOfConduct;
 
-    let updated = null;
-    if (mongoose.Types.ObjectId.isValid(id)) {
-      updated = await Tournament.findByIdAndUpdate(id, { $set: updateFields }, { new: true });
-    }
-    if (!updated) {
-      updated = await Tournament.findOneAndUpdate({ slug: id }, { $set: updateFields }, { new: true });
-    }
-    if (!updated) {
-      updated = await Tournament.findOneAndUpdate(
-        { title: { $regex: new RegExp(`^${id}$`, "i") } },
-        { $set: updateFields },
-        { new: true }
+    const updated = await Tournament.findByIdAndUpdate(
+      existing._id,
+      { $set: updateFields },
+      { new: true }
+    );
+
+    let refundedPassesCount = 0;
+    if (updated && body.status === "cancelled" && previousStatus !== "cancelled") {
+      refundedPassesCount = await refundPassesForCancelledTournament(
+        updated._id.toString(),
+        updated.title
       );
-    }
-    if (!updated) {
-      updated = await Tournament.findOneAndUpdate(
-        { slug: { $regex: new RegExp(`^${id}`, "i") } },
-        { $set: updateFields },
-        { new: true }
-      );
-    }
-    if (!updated) {
-      return NextResponse.json({ success: false, error: "Tournament not found" }, { status: 404 });
     }
 
-    return NextResponse.json({ success: true, data: updated });
+    return NextResponse.json({
+      success: true,
+      data: updated,
+      refundedPassesCount,
+    });
   } catch (error) {
     return NextResponse.json(
       { success: false, error: (error as Error).message },

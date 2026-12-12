@@ -32,6 +32,8 @@ import { MOCK_TOURNAMENTS } from "@/lib/mockData";
 import TournamentDetailSkeleton from "@/components/skeletons/TournamentDetailSkeleton";
 import { useToast } from "@/lib/context/ToastContext";
 import { useAuth } from "@/lib/context/AuthContext";
+import TournamentPointTable from "@/components/TournamentPointTable";
+import LeagueScheduleFixture from "@/components/LeagueScheduleFixture";
 
 // Lazy-load heavy interactive modals and widgets
 const ShareInviteModal = dynamic(() => import("@/components/ShareInviteModal"), { ssr: false });
@@ -162,6 +164,18 @@ export default function TournamentDetailPage() {
   const [streamInput, setStreamInput] = useState("");
   const [savingStream, setSavingStream] = useState(false);
   const [copiedStream, setCopiedStream] = useState(false);
+
+  const [eligibilityInfo, setEligibilityInfo] = useState<any>(null);
+  const [megaSeriesData, setMegaSeriesData] = useState<any>(null);
+  const [enrollingMega, setEnrollingMega] = useState(false);
+  const [copiedSeriesKey, setCopiedSeriesKey] = useState(false);
+  const [nowTs, setNowTs] = useState<number>(0);
+
+  React.useEffect(() => {
+    setNowTs(Date.now());
+    const timer = setInterval(() => setNowTs(Date.now()), 30000);
+    return () => clearInterval(timer);
+  }, []);
 
   const handleSaveStream = async (urlToSave?: string) => {
     const rawUrl = (urlToSave !== undefined ? urlToSave : streamInput).trim();
@@ -294,11 +308,31 @@ export default function TournamentDetailPage() {
             format: t.format,
             organizerName: t.organizer?.orgName || matchedMock?.organizerName || "Nova Esports Hub",
             bannerUrl: t.bannerUrl || matchedMock?.bannerUrl || "https://images.unsplash.com/photo-1542751371-adc38448a05e?w=1200",
-            entryFee: t.entryFee,
+            entryFee: 0,
             prizePool: t.prizePool,
+            matchType: t.matchType || "battle_royale",
+            passCost: t.passCost || 0,
+            allowPassBypass: t.allowPassBypass,
+            bypassPassCost: t.bypassPassCost || 5,
+            eligibility: t.eligibility || { minMatchesLast7Days: 0, minAvgKillsLast7Days: 0 },
+            isMegaMatch: Boolean(t.isMegaMatch),
+            seriesRequiredMatches: t.seriesRequiredMatches || 7,
+            qualifierLockAt: t.qualifierLockAt,
+            overflowStatus: t.overflowStatus,
+            isLeagueTournament: Boolean(t.isLeagueTournament),
+            leagueConfig: t.leagueConfig,
             maxSlots: t.maxSlots,
             registeredSlots: t.registeredSlots || 0,
-            registrationEnd: "Today, 6:00 PM",
+            rawDate: t.tournamentDate,
+            rawRegistrationEnd: t.registrationEnd,
+            registrationEnd: t.registrationEnd
+              ? new Date(t.registrationEnd).toLocaleDateString("en-IN", {
+                  month: "short",
+                  day: "numeric",
+                  hour: "2-digit",
+                  minute: "2-digit",
+                })
+              : "10 Min Before Match",
             tournamentDate: new Date(t.tournamentDate).toLocaleDateString("en-IN", {
               month: "short",
               day: "numeric",
@@ -340,6 +374,66 @@ export default function TournamentDetailPage() {
       });
   };
 
+  const fetchMegaSeriesData = () => {
+    fetch(`/api/mega-matches/${tournamentId}/enroll`)
+      .then((res) => res.json())
+      .then((res) => {
+        if (res.success && res.data) {
+          setMegaSeriesData(res.data);
+        }
+      })
+      .catch(() => {});
+  };
+
+  const fetchEligibilityInfo = () => {
+    if (!user) return;
+    fetch(`/api/tournaments/${tournamentId}/eligibility`)
+      .then((res) => res.json())
+      .then((res) => {
+        if (res.success && res.data) {
+          setEligibilityInfo(res.data);
+        }
+      })
+      .catch(() => {});
+  };
+
+  const handleEnrollMegaSeries = async () => {
+    setEnrollingMega(true);
+    try {
+      const res = await fetch(`/api/mega-matches/${tournamentId}/enroll`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ teamName: user?.name || user?.username }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        toast.success(data.message || "Enrolled in Mega Match Series!", "Series Key Issued");
+        fetchMegaSeriesData();
+      } else {
+        toast.error(data.error || "Could not enroll in Mega Match Series.", "Enrollment Error");
+      }
+    } catch {
+      toast.error("Network error while enrolling in Mega Match Series.", "Connection Error");
+    } finally {
+      setEnrollingMega(false);
+    }
+  };
+
+  const handleToggleMegaReminders = async (field: "emailRemindersEnabled" | "whatsappRemindersEnabled", val: boolean) => {
+    try {
+      const res = await fetch(`/api/mega-matches/${tournamentId}/enroll`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ [field]: val }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        toast.info("Reminder preferences updated.", "Saved");
+        fetchMegaSeriesData();
+      }
+    } catch {}
+  };
+
   React.useEffect(() => {
     if (tournamentId === "join-token") {
       window.location.replace("/join");
@@ -349,6 +443,8 @@ export default function TournamentDetailPage() {
     fetchTournamentData();
     fetchRegistration();
     fetchInvitations();
+    fetchMegaSeriesData();
+    fetchEligibilityInfo();
   }, [tournamentId, user]);
 
   if (isLoading) {
@@ -425,6 +521,21 @@ export default function TournamentDetailPage() {
             <span className="px-2 py-0.5 rounded bg-white/95 border border-slate-200 text-xs font-mono font-semibold text-slate-800 uppercase shadow-xs">
               {tournament.format}
             </span>
+            {tournament.isMegaMatch && (
+              <span className="px-2.5 py-0.5 rounded bg-amber-500 text-white border border-amber-400 text-xs font-mono font-extrabold uppercase shadow-sm">
+                🏆 MEGA MATCH • REAL PRIZE POOL ({tournament.seriesRequiredMatches || 7} SERIES REQ)
+              </span>
+            )}
+            {!tournament.isMegaMatch && !tournament.isLeagueTournament && tournament.matchType !== "tdm_1v1" && (
+              <span className="px-2.5 py-0.5 rounded bg-cyan-600 text-white border border-cyan-500 text-xs font-mono font-extrabold uppercase shadow-sm">
+                ⚡ SERIES MATCH • COLLECT KILLS &amp; MATCHES
+              </span>
+            )}
+            {tournament.isLeagueTournament && (
+              <span className="px-2.5 py-0.5 rounded bg-indigo-600 text-white border border-indigo-500 text-xs font-mono font-extrabold uppercase shadow-sm">
+                🏟️ LEAGUE TOURNAMENT • GROUP + ELIMINATION
+              </span>
+            )}
           </div>
 
           <div className="relative z-10 flex flex-col md:flex-row md:items-end justify-between gap-4 pt-4">
@@ -503,10 +614,12 @@ export default function TournamentDetailPage() {
 
           <div className="flex flex-col">
             <span className="text-[10px] uppercase font-mono text-slate-500 tracking-wider">
-              Entry Fee
+              Entry Cost
             </span>
-            <span className="text-lg font-bold text-slate-900 font-mono">
-              {tournament.entryFee === 0 ? "FREE" : `₹${tournament.entryFee}`}
+            <span className="text-lg font-bold text-emerald-700 font-mono">
+              {(tournament.passCost || 0) > 0
+                ? `FREE • ${tournament.passCost} PASSES`
+                : "FREE (₹0)"}
             </span>
           </div>
 
@@ -521,7 +634,7 @@ export default function TournamentDetailPage() {
 
           <div className="flex flex-col">
             <span className="text-[10px] uppercase font-mono text-slate-500 tracking-wider">
-              Schedule
+              {tournament.isLeagueTournament ? "Final Match Day" : "Schedule"}
             </span>
             <span className="text-xs font-semibold text-slate-800 mt-1">
               {tournament.tournamentDate}
@@ -853,6 +966,14 @@ export default function TournamentDetailPage() {
             </p>
           </div>
 
+          {/* Public League Fixture & Per-Team Scheduled Match Table */}
+          {tournament.isLeagueTournament && (
+            <LeagueScheduleFixture tournamentId={tournament.id} />
+          )}
+
+          {/* Official Live Point Table */}
+          <TournamentPointTable tournamentId={tournament.id} showLeaderboardsLink />
+
           {/* Official Tournament Rules */}
           <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
             <h3 className="text-sm font-bold text-slate-900 mb-3 font-mono uppercase tracking-wider flex items-center gap-2">
@@ -917,6 +1038,35 @@ export default function TournamentDetailPage() {
                   <div className="text-[11px] text-slate-400">Tokens valid until 10 min before kickoff</div>
                 </div>
 
+                {tournament.isLeagueTournament && (
+                  <div className="p-3 rounded-xl bg-indigo-50 border border-indigo-200 text-left text-xs space-y-1.5">
+                    <div className="font-bold font-mono uppercase text-[10px] text-indigo-800">
+                      🏟️ League &amp; Elimination Status
+                    </div>
+                    {registration.leagueGroup || registration.leagueMatch ? (
+                      <>
+                        <div className="font-bold text-slate-900">
+                          {registration.leagueGroup || registration.leagueMatch?.groupLabel}
+                        </div>
+                        {registration.leagueMatch?.scheduledAt && (
+                          <div className="text-[11px] font-mono text-indigo-900">
+                            Scheduled: {new Date(registration.leagueMatch.scheduledAt).toLocaleString("en-IN")}
+                          </div>
+                        )}
+                        {(registration.leagueMatch?.eliminationRuleText || tournament.leagueConfig?.eliminationRule) && (
+                          <p className="text-[11px] text-slate-700 leading-relaxed">
+                            {registration.leagueMatch?.eliminationRuleText || tournament.leagueConfig?.eliminationRule}
+                          </p>
+                        )}
+                      </>
+                    ) : (
+                      <p className="text-[11px] text-indigo-900">
+                        Fixtures &amp; groups will be generated after registration closes ({tournament.registrationEnd}) and sent via Email &amp; WhatsApp.
+                      </p>
+                    )}
+                  </div>
+                )}
+
                 <Link
                   href="/matches/match_01"
                   className="block w-full py-2.5 rounded-lg bg-emerald-600 text-white font-bold text-xs uppercase tracking-wider text-center hover:bg-emerald-500 transition-all shadow-md shadow-emerald-600/20"
@@ -949,9 +1099,43 @@ export default function TournamentDetailPage() {
 
                 <div className="space-y-2 border-t border-slate-200 pt-3 text-xs">
                   <div className="flex justify-between">
-                    <span className="text-slate-500">Participation Tariff</span>
-                    <span className="font-mono font-bold text-slate-900">
-                      {tournament.entryFee === 0 ? "FREE ENTRY" : `₹${tournament.entryFee}`}
+                    <span className="text-slate-500">Participation Cost</span>
+                    <span className="font-mono font-bold text-emerald-700">
+                      {(tournament.passCost || 0) > 0
+                        ? `FREE (₹0) + ${tournament.passCost} Passes`
+                        : "FREE ENTRY (₹0)"}
+                    </span>
+                  </div>
+                  {tournament.visibility !== "private" && (
+                    <>
+                      <div className="flex justify-between">
+                        <span className="text-slate-500">Min Matches (Last 7d)</span>
+                        <span className="font-mono font-semibold text-slate-900">
+                          {tournament.eligibility?.minMatchesLast7Days || 0}
+                          {eligibilityInfo?.stats ? ` (Yours: ${eligibilityInfo.stats.matchesLast7Days})` : ""}
+                        </span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-slate-500">Min Avg Kills (Last 7d)</span>
+                        <span className="font-mono font-semibold text-slate-900">
+                          {tournament.eligibility?.minAvgKillsLast7Days || 0}
+                          {eligibilityInfo?.stats ? ` (Yours: ${eligibilityInfo.stats.avgKillsLast7Days})` : ""}
+                        </span>
+                      </div>
+                      {tournament.allowPassBypass &&
+                        ((tournament.eligibility?.minMatchesLast7Days || 0) > 0 ||
+                          (tournament.eligibility?.minAvgKillsLast7Days || 0) > 0) && (
+                          <div className="flex justify-between text-amber-800">
+                            <span>High-Priority Bypass</span>
+                            <span className="font-mono font-bold">{tournament.bypassPassCost || 5} Passes</span>
+                          </div>
+                        )}
+                    </>
+                  )}
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">Registration Closes</span>
+                    <span className="font-mono font-semibold text-slate-800">
+                      {tournament.registrationEnd}
                     </span>
                   </div>
                   <div className="flex justify-between">
@@ -962,26 +1146,191 @@ export default function TournamentDetailPage() {
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => setShowRegModal(true)}
-                  className="w-full py-3 rounded-xl bg-emerald-600 text-white font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2 hover:bg-emerald-500 transition-all shadow-md shadow-emerald-600/20 cursor-pointer"
-                >
-                  <Sparkles className="h-4 w-4" />
-                  <span>Register Squad Roster</span>
-                </button>
+                {(() => {
+                  const matchPassed =
+                    nowTs > 0 && tournament.rawDate
+                      ? nowTs >= new Date(tournament.rawDate).getTime()
+                      : false;
+                  const regClosedByDeadline =
+                    nowTs > 0 && tournament.rawRegistrationEnd
+                      ? nowTs >= new Date(tournament.rawRegistrationEnd).getTime()
+                      : false;
+                  const isClosed =
+                    tournament.status !== "registration_open" || matchPassed || regClosedByDeadline;
 
-                <button
-                  type="button"
-                  onClick={() => setShowJoinTokenModal(true)}
-                  className="w-full py-2.5 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-xs font-bold text-amber-900 transition-colors flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
-                >
-                  <Key className="h-3.5 w-3.5 text-amber-600" />
-                  <span>Join via Squad Invitation Token</span>
-                </button>
+                  if (isClosed) {
+                    return (
+                      <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-center space-y-1">
+                        <span className="text-xs font-bold font-mono uppercase text-rose-800 block">
+                          Registration Closed
+                        </span>
+                        <span className="text-[11px] text-rose-700 block">
+                          {matchPassed
+                            ? "The scheduled match date & time has already passed."
+                            : regClosedByDeadline
+                            ? "The registration closing deadline has passed."
+                            : `Event status is "${tournament.status}".`}
+                        </span>
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setShowRegModal(true)}
+                        className="w-full py-3 rounded-xl bg-emerald-600 text-white font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2 hover:bg-emerald-500 transition-all shadow-md shadow-emerald-600/20 cursor-pointer"
+                      >
+                        <Sparkles className="h-4 w-4" />
+                        <span>Register Squad Roster</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setShowJoinTokenModal(true)}
+                        className="w-full py-2.5 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-xs font-bold text-amber-900 transition-colors flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
+                      >
+                        <Key className="h-3.5 w-3.5 text-amber-600" />
+                        <span>Join via Squad Invitation Token</span>
+                      </button>
+                    </>
+                  );
+                })()}
               </div>
             )}
           </div>
+
+          {/* Mega Match Series Card: Interested / Series Key Code / Daily Reminders / Overflow Bracket */}
+          {!tournament.isMegaMatch && !tournament.isLeagueTournament && tournament.matchType !== "tdm_1v1" && (
+            <div className="rounded-xl border border-cyan-200 bg-gradient-to-br from-cyan-50/80 via-white to-emerald-50/40 p-4 shadow-xs space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <h4 className="text-xs font-bold text-cyan-950 uppercase tracking-wider font-mono">
+                  ⚡ Series Qualifier Match
+                </h4>
+                <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-cyan-100 text-cyan-900 border border-cyan-200">
+                  Counts for Kills &amp; Key
+                </span>
+              </div>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Playing this match builds your verified <strong>Last 7 Days Kills &amp; Matches</strong> stats, and counts <strong>+1 Series Match</strong> when you attach your Mega Match Key Code (<code className="font-mono font-bold text-cyan-900">MS-XXXXX</code>) during squad registration.
+              </p>
+            </div>
+          )}
+
+          {tournament.isLeagueTournament && (
+            <div className="rounded-xl border border-indigo-200 bg-gradient-to-br from-indigo-50/80 via-white to-slate-50 p-4 shadow-xs space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <h4 className="text-xs font-bold text-indigo-950 uppercase tracking-wider font-mono">
+                  🏟️ Standalone League Bracket
+                </h4>
+                <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-900 border border-indigo-200">
+                  No Mega Credit
+                </span>
+              </div>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                This League Tournament runs its own Group + Elimination schedule after registration closes. Matches &amp; kills played here do <strong>not</strong> count toward Mega Match Series Key Codes or Mega Match qualifiers.
+              </p>
+            </div>
+          )}
+
+          {tournament.isMegaMatch && (
+            <div className="rounded-xl border-2 border-amber-300 bg-gradient-to-br from-amber-50/80 via-white to-emerald-50/40 p-5 shadow-sm space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <h4 className="text-xs font-bold text-amber-950 uppercase tracking-wider font-mono flex items-center gap-1.5">
+                  <Trophy className="h-4 w-4 text-amber-600" />
+                  <span>Mega Match (Real Prize Pool)</span>
+                </h4>
+                <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300">
+                  Need {tournament.seriesRequiredMatches || 7} Series Matches
+                </span>
+              </div>
+
+              <p className="text-xs text-slate-600 leading-relaxed">
+                This is the main <strong>Mega Match</strong> prize pool championship. Click Interested to get your unique <strong>Series Key Code</strong>, then play any <strong>⚡ Series Match</strong> to collect your kills &amp; {tournament.seriesRequiredMatches || 7} qualifying matches (no strict 7-day calendar expiry). Daily reminders are sent via Email &amp; WhatsApp.
+              </p>
+
+              {megaSeriesData?.enrollment ? (
+                <div className="space-y-3">
+                  <div className="p-3 rounded-xl bg-white border border-emerald-200 text-center space-y-1">
+                    <span className="text-[10px] font-mono uppercase text-emerald-700 font-bold block">
+                      Your Series Key Code
+                    </span>
+                    <div className="flex items-center justify-center gap-2">
+                      <span className="text-xl font-extrabold font-mono text-slate-900 tracking-wider">
+                        {megaSeriesData.enrollment.seriesKeyCode}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard.writeText(megaSeriesData.enrollment.seriesKeyCode);
+                          setCopiedSeriesKey(true);
+                          toast.info("Series Key Code copied!", "Copied");
+                          setTimeout(() => setCopiedSeriesKey(false), 2000);
+                        }}
+                        className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700"
+                        title="Copy Series Key Code"
+                      >
+                        {copiedSeriesKey ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                      </button>
+                    </div>
+                    <div className="text-[11px] font-mono text-slate-600 pt-1">
+                      Matches: <strong>{megaSeriesData.enrollment.seriesMatchesCounted}/{tournament.seriesRequiredMatches || 7}</strong> • Kills: <strong>{megaSeriesData.enrollment.seriesKills}</strong>
+                    </div>
+                  </div>
+
+                  {megaSeriesData.enrollment.assignedGroup && (
+                    <div className="p-3 rounded-xl bg-indigo-50 border border-indigo-200 text-xs text-indigo-950 space-y-1">
+                      <div className="font-bold font-mono uppercase text-[10px] text-indigo-700">
+                        Overflow / League Assignment
+                      </div>
+                      <div className="font-bold">{megaSeriesData.enrollment.assignedGroup}</div>
+                      {megaSeriesData.enrollment.assignedMatch?.scheduledAt && (
+                        <div className="text-[11px] font-mono">
+                          Match Time: {new Date(megaSeriesData.enrollment.assignedMatch.scheduledAt).toLocaleString("en-IN")}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-between text-[11px] text-slate-700 bg-white p-2.5 rounded-lg border border-slate-200">
+                    <label className="flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={megaSeriesData.enrollment.emailRemindersEnabled}
+                        onChange={(e) => handleToggleMegaReminders("emailRemindersEnabled", e.target.checked)}
+                      />
+                      <span>Daily Email</span>
+                    </label>
+                    <label className="flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={megaSeriesData.enrollment.whatsappRemindersEnabled}
+                        onChange={(e) => handleToggleMegaReminders("whatsappRemindersEnabled", e.target.checked)}
+                      />
+                      <span>Daily WhatsApp</span>
+                    </label>
+                  </div>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleEnrollMegaSeries}
+                  disabled={enrollingMega}
+                  className="w-full py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-bold text-xs uppercase tracking-wider transition-all shadow-sm disabled:opacity-50 cursor-pointer"
+                >
+                  {enrollingMega ? "Issuing Series Key..." : "Interested & Get Series Key Code"}
+                </button>
+              )}
+
+              {megaSeriesData?.stats && (
+                <div className="text-[11px] font-mono text-slate-500 pt-2 border-t border-amber-200/70 flex justify-between">
+                  <span>Interested: {megaSeriesData.stats.totalInterested}</span>
+                  <span>Qualified: {megaSeriesData.stats.totalQualified}/{megaSeriesData.stats.maxSlots}</span>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </div>
 

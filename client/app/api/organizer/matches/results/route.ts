@@ -9,6 +9,7 @@ import TournamentRegistration from "@/models/TournamentRegistration";
 import { recalculateTournamentLeaderboard } from "@/lib/scoring/engine";
 import { sendWhatsAppMessage } from "@/lib/whatsapp";
 import { requireRole } from "@/lib/auth";
+import { finalizeReferralOnMatchVerified } from "@/lib/passes";
 
 export async function POST(request: Request) {
   try {
@@ -63,7 +64,7 @@ export async function POST(request: Request) {
       reviewedAt: new Date(),
     });
 
-    // Ingest Individual Player Elimination records for MVP Leaderboard
+    // Ingest Individual Player Elimination records for MVP Leaderboard & 7-Day Eligibility
     if (Array.isArray(playerStats) && playerStats.length > 0) {
       interface IncomingStatItem {
         gameId?: string;
@@ -71,32 +72,90 @@ export async function POST(request: Request) {
         inGameName?: string;
         ign?: string;
         kills?: number;
+        userId?: string;
       }
-      const statsToInsert = playerStats.map((p: IncomingStatItem) => ({
-        gameId: String(p.gameId || p.playerGameId || "5129847291"),
-        inGameName: String(p.inGameName || p.ign || `${teamName}_Fragger`),
-        teamName,
-        game,
-        tournament: activeTournamentId,
-        match: match?._id,
-        kills: Number(p.kills) || 0,
-        placement: Number(placement),
-        matchDate: new Date(),
-      }));
+      const statsToInsert = [];
+      for (const p of playerStats as IncomingStatItem[]) {
+        const cleanGameId = String(p.gameId || p.playerGameId || "5129847291");
+        let matchedUser = p.userId ? await User.findById(p.userId).select("_id").lean() : null;
+        if (!matchedUser && cleanGameId) {
+          matchedUser = await User.findOne({ "gameProfiles.gameId": cleanGameId })
+            .select("_id")
+            .lean();
+        }
+        statsToInsert.push({
+          user: matchedUser?._id,
+          gameId: cleanGameId,
+          inGameName: String(p.inGameName || p.ign || `${teamName}_Fragger`),
+          teamName,
+          game,
+          tournament: activeTournamentId,
+          match: match?._id,
+          kills: Number(p.kills) || 0,
+          placement: Number(placement),
+          matchDate: new Date(),
+        });
+      }
       await PlayerStat.insertMany(statsToInsert);
-    } else if (Number(eliminations) > 0) {
-      // Auto-assign fragger record to squad captain/lead tag
+      for (const s of statsToInsert) {
+        await finalizeReferralOnMatchVerified({
+          userId: s.user?.toString(),
+          gameId: s.gameId,
+          tournamentId: activeTournamentId?.toString(),
+          tournamentTitle: tournamentDoc?.title,
+        }).catch(() => {});
+      }
+    } else {
+      // Link squad captain / members from registration so 7-day stats & referral passes credit accurately
+      const teamReg = activeTournamentId
+        ? await TournamentRegistration.findOne({
+            tournament: activeTournamentId,
+            teamName: { $regex: new RegExp(`^${teamName.trim()}$`, "i") },
+          }).lean()
+        : null;
+
+      const resolvedGameId = String(
+        gameIdTag || teamReg?.members?.[0]?.gameId || "512984" + Math.floor(1000 + Math.random() * 9000)
+      );
+      let matchedUserId = teamReg?.captain?.toString();
+      if (!matchedUserId && resolvedGameId) {
+        const u = await User.findOne({ "gameProfiles.gameId": resolvedGameId }).select("_id").lean();
+        matchedUserId = u?._id?.toString();
+      }
+
       await PlayerStat.create({
-        gameId: String(gameIdTag || "512984" + Math.floor(1000 + Math.random() * 9000)),
-        inGameName: `${teamName} MVP`,
+        user: matchedUserId,
+        gameId: resolvedGameId,
+        inGameName: teamReg?.members?.[0]?.inGameName || `${teamName} MVP`,
         teamName,
         game,
         tournament: activeTournamentId,
         match: match?._id,
-        kills: Number(eliminations),
+        kills: Number(eliminations) || 0,
         placement: Number(placement),
         matchDate: new Date(),
       });
+
+      if (activeTournamentId) {
+        await finalizeReferralOnMatchVerified({
+          userId: matchedUserId,
+          gameId: resolvedGameId,
+          tournamentId: activeTournamentId.toString(),
+          tournamentTitle: tournamentDoc?.title,
+        }).catch(() => {});
+
+        // Also check any squad members enrolled via referral
+        for (const mem of teamReg?.members || []) {
+          if (mem.user) {
+            await finalizeReferralOnMatchVerified({
+              userId: mem.user.toString(),
+              gameId: mem.gameId,
+              tournamentId: activeTournamentId.toString(),
+              tournamentTitle: tournamentDoc?.title,
+            }).catch(() => {});
+          }
+        }
+      }
     }
 
     if (activeTournamentId) {

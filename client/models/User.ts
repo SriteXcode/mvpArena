@@ -34,6 +34,15 @@ export interface IUser extends Document {
   fcmTokens: string[];
   referralCode: string;
   referredBy?: mongoose.Types.ObjectId;
+  whatsappVerified: boolean;
+  passBalance: number;
+  totalPassesEarned: number;
+  referredAt?: Date;
+  referralExpiresAt?: Date;
+  referralRewardStatus: "none" | "pending" | "enrolled_pending_verification" | "rewarded" | "expired";
+  referralQualifyingTournament?: mongoose.Types.ObjectId;
+  referralEnrolledAt?: Date;
+  referralQualifiedAt?: Date;
   walletBalance: number;
   upiId?: string;
   createdAt: Date;
@@ -66,6 +75,7 @@ const UserSchema = new Schema<IUser>(
     bio: { type: String, default: "" },
     role: { type: String, enum: ["player", "organizer", "super_admin"], default: "player", index: true },
     whatsappNumber: { type: String, default: "", index: true },
+    whatsappVerified: { type: Boolean, default: false },
     whatsappAlertsEnabled: { type: Boolean, default: true },
     gameProfiles: { type: [GameProfileSchema], default: [] },
     friends: [{ type: Schema.Types.ObjectId, ref: "User", default: [] }],
@@ -75,6 +85,19 @@ const UserSchema = new Schema<IUser>(
     fcmTokens: { type: [String], default: [] },
     referralCode: { type: String, unique: true, sparse: true, index: true },
     referredBy: { type: Schema.Types.ObjectId, ref: "User" },
+    passBalance: { type: Number, default: 0, min: 0 },
+    totalPassesEarned: { type: Number, default: 0, min: 0 },
+    referredAt: { type: Date },
+    referralExpiresAt: { type: Date },
+    referralRewardStatus: {
+      type: String,
+      enum: ["none", "pending", "enrolled_pending_verification", "rewarded", "expired"],
+      default: "none",
+      index: true,
+    },
+    referralQualifyingTournament: { type: Schema.Types.ObjectId, ref: "Tournament" },
+    referralEnrolledAt: { type: Date },
+    referralQualifiedAt: { type: Date },
     walletBalance: { type: Number, default: 0 },
     upiId: { type: String, default: "" },
   },

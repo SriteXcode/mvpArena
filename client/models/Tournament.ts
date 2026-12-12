@@ -11,17 +11,23 @@ export interface IRankPrize {
   percentage?: number; // e.g. 50
 }
 
+export interface ITournamentEligibility {
+  minMatchesLast7Days: number;
+  minAvgKillsLast7Days: number;
+}
+
 export interface ITournament extends Document {
   title: string;
   slug: string;
   game: "bgmi" | "freefire";
-  format: "solo" | "duo" | "squad";
+  matchType: "battle_royale" | "tdm_1v1" | "tdm_4v4";
+  format: "1v1" | "solo" | "duo" | "squad";
   organizer: mongoose.Types.ObjectId;
   bannerUrl: string;
   streamUrl?: string;
   youtubeStreamUrl?: string;
   description: string;
-  entryFee: number; // In INR (0 for free)
+  entryFee: number; // Always 0 (free-entry compliance)
   prizePool: number; // In INR
   prizeDistribution?: IRankPrize[];
   maxSlots: number;
@@ -36,6 +42,24 @@ export interface ITournament extends Document {
   codeOfConduct?: string;
   visibility: "public" | "private";
   privateToken?: string;
+  passCost: number; // e.g. 5 for 1v1 TDM, 0 for free BR
+  allowPassBypass: boolean; // Allow 5-pass High-Priority bypass when 7d stats not met
+  bypassPassCost: number;
+  eligibility: ITournamentEligibility;
+  isMegaMatch: boolean;
+  seriesRequiredMatches: number;
+  qualifierLockAt?: Date;
+  overflowStatus: "not_locked" | "locked_direct" | "play_in_scheduled" | "groups_scheduled" | "finalized";
+  overflowStrategy: "play_in_eliminator" | "multi_group_league";
+  isLeagueTournament: boolean;
+  leagueConfig?: {
+    lobbySize: number;
+    groupsCount: number;
+    advancingSlots: number;
+    eliminationRule: string;
+    fixturesGenerated: boolean;
+    fixturesGeneratedAt?: Date;
+  };
   matchRoomCredentials?: {
     roomId: string;
     roomPassword: string;
@@ -50,7 +74,13 @@ const TournamentSchema = new Schema<ITournament>(
     title: { type: String, required: true, trim: true },
     slug: { type: String, required: true, unique: true, index: true },
     game: { type: String, enum: ["bgmi", "freefire"], required: true, index: true },
-    format: { type: String, enum: ["solo", "duo", "squad"], default: "squad" },
+    matchType: {
+      type: String,
+      enum: ["battle_royale", "tdm_1v1", "tdm_4v4"],
+      default: "battle_royale",
+      index: true,
+    },
+    format: { type: String, enum: ["1v1", "solo", "duo", "squad"], default: "squad" },
     organizer: { type: Schema.Types.ObjectId, ref: "Organizer", required: true, index: true },
     bannerUrl: { type: String, default: "" },
     streamUrl: { type: String, default: "" },
@@ -101,6 +131,35 @@ const TournamentSchema = new Schema<ITournament>(
     codeOfConduct: { type: String, default: "Esports fair play policy applies. Toxicity, abusive language, cheating, and falsified results lead to instant disqualification." },
     visibility: { type: String, enum: ["public", "private"], default: "public", index: true },
     privateToken: { type: String, sparse: true, index: true },
+    passCost: { type: Number, default: 0, min: 0 },
+    allowPassBypass: { type: Boolean, default: true },
+    bypassPassCost: { type: Number, default: 5, min: 0 },
+    eligibility: {
+      minMatchesLast7Days: { type: Number, default: 0, min: 0 },
+      minAvgKillsLast7Days: { type: Number, default: 0, min: 0 },
+    },
+    isMegaMatch: { type: Boolean, default: false, index: true },
+    seriesRequiredMatches: { type: Number, default: 7, min: 1 },
+    qualifierLockAt: { type: Date },
+    overflowStatus: {
+      type: String,
+      enum: ["not_locked", "locked_direct", "play_in_scheduled", "groups_scheduled", "finalized"],
+      default: "not_locked",
+    },
+    overflowStrategy: {
+      type: String,
+      enum: ["play_in_eliminator", "multi_group_league"],
+      default: "play_in_eliminator",
+    },
+    isLeagueTournament: { type: Boolean, default: false, index: true },
+    leagueConfig: {
+      lobbySize: { type: Number, default: 25, min: 2 },
+      groupsCount: { type: Number, default: 0, min: 0 },
+      advancingSlots: { type: Number, default: 25, min: 1 },
+      eliminationRule: { type: String, default: "" },
+      fixturesGenerated: { type: Boolean, default: false },
+      fixturesGeneratedAt: { type: Date },
+    },
     matchRoomCredentials: {
       roomId: { type: String, default: "" },
       roomPassword: { type: String, default: "" },

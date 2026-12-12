@@ -18,10 +18,27 @@ interface TournamentCardProps {
 
 export default function TournamentCard({ tournament }: TournamentCardProps) {
   const isBGMI = tournament.game === "bgmi";
+  const isMegaMatch = Boolean(tournament.isMegaMatch);
+  const isLeagueTournament = Boolean(tournament.isLeagueTournament);
+  const isSeriesQualifierMatch =
+    !isMegaMatch && !isLeagueTournament && tournament.matchType !== "tdm_1v1";
+  const isOpenEntryForStats =
+    (tournament.eligibility?.minMatchesLast7Days || 0) === 0 &&
+    (tournament.eligibility?.minAvgKillsLast7Days || 0) === 0;
   const slotPercentage = Math.round((tournament.registeredSlots / tournament.maxSlots) * 100);
 
   return (
-    <div className="group relative flex flex-col rounded-xl border border-slate-200 bg-white overflow-hidden transition-all duration-200 hover:border-slate-300 hover:-translate-y-0.5 hover:shadow-lg">
+    <div
+      className={`group relative flex flex-col rounded-xl border bg-white overflow-hidden transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lg ${
+        isMegaMatch
+          ? "border-amber-300 ring-1 ring-amber-200/80 hover:border-amber-400"
+          : isLeagueTournament
+          ? "border-indigo-300 ring-1 ring-indigo-200/80 hover:border-indigo-400"
+          : isSeriesQualifierMatch
+          ? "border-cyan-200/90 hover:border-cyan-400"
+          : "border-slate-200 hover:border-slate-300"
+      }`}
+    >
       {/* Banner */}
       <div className="relative aspect-[16/9] w-full overflow-hidden bg-slate-100">
         <img
@@ -32,7 +49,7 @@ export default function TournamentCard({ tournament }: TournamentCardProps) {
         <div className="absolute inset-0 bg-gradient-to-t from-slate-900/60 via-transparent to-transparent"></div>
 
         {/* Top Badges */}
-        <div className="absolute top-2.5 left-2.5 flex items-center gap-1.5">
+        <div className="absolute top-2.5 left-2.5 flex items-center gap-1.5 flex-wrap max-w-[65%]">
           <span
             className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-mono font-bold uppercase tracking-wider ${
               isBGMI
@@ -46,6 +63,24 @@ export default function TournamentCard({ tournament }: TournamentCardProps) {
           <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-white/95 border border-slate-200 text-[10px] font-mono font-medium text-slate-700 uppercase shadow-xs">
             {tournament.format}
           </span>
+
+          {isMegaMatch && (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500 text-white border border-amber-400 text-[10px] font-mono font-extrabold uppercase tracking-wider shadow-sm">
+              🏆 MEGA MATCH • PRIZE FINALE
+            </span>
+          )}
+
+          {isSeriesQualifierMatch && (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-cyan-600 text-white border border-cyan-500 text-[10px] font-mono font-extrabold uppercase tracking-wider shadow-sm">
+              ⚡ SERIES MATCH • COLLECT KILLS
+            </span>
+          )}
+
+          {isLeagueTournament && (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-indigo-600 text-white border border-indigo-500 text-[10px] font-mono font-extrabold uppercase tracking-wider shadow-sm">
+              🏟️ LEAGUE TOURNAMENT
+            </span>
+          )}
         </div>
 
         {/* Top Actions & Entry Tag */}
@@ -77,12 +112,14 @@ export default function TournamentCard({ tournament }: TournamentCardProps) {
           ) : null}
           <span
             className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-mono font-bold ${
-              tournament.entryFee === 0
-                ? "bg-emerald-50 text-emerald-800 border border-emerald-200 shadow-xs"
-                : "bg-white/95 text-slate-900 border border-slate-200 shadow-xs"
+              (tournament.passCost || 0) > 0
+                ? "bg-amber-50 text-amber-900 border border-amber-200 shadow-xs"
+                : "bg-emerald-50 text-emerald-800 border border-emerald-200 shadow-xs"
             }`}
           >
-            {tournament.entryFee === 0 ? "FREE ENTRY" : `₹${tournament.entryFee}`}
+            {(tournament.passCost || 0) > 0
+              ? `FREE • ${tournament.passCost} PASSES`
+              : "FREE ENTRY"}
           </span>
         </div>
       </div>
@@ -98,7 +135,19 @@ export default function TournamentCard({ tournament }: TournamentCardProps) {
             )}
           </div>
 
-          {tournament.tag === "weekend_mega" && (
+          {tournament.isMegaMatch ? (
+            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-mono font-bold bg-amber-50 text-amber-800 border border-amber-200 shrink-0">
+              🏆 Real Prize Pool ({tournament.seriesRequiredMatches || 7}M Req)
+            </span>
+          ) : tournament.matchType === "tdm_1v1" ? (
+            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-mono font-bold bg-indigo-50 text-indigo-800 border border-indigo-200 shrink-0">
+              ⚔️ 1v1 TDM
+            </span>
+          ) : isSeriesQualifierMatch ? (
+            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-mono font-bold bg-cyan-50 text-cyan-800 border border-cyan-200 shrink-0">
+              🎯 Counts for 7d Kills &amp; Key
+            </span>
+          ) : tournament.tag === "weekend_mega" && (
             <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-mono font-bold bg-amber-50 text-amber-800 border border-amber-200 shrink-0">
               🔥 Weekend Mega
             </span>
@@ -116,9 +165,52 @@ export default function TournamentCard({ tournament }: TournamentCardProps) {
         </div>
 
         {/* Title */}
-        <h3 className="text-sm font-bold text-slate-900 group-hover:text-emerald-600 transition-colors line-clamp-1 mb-3">
+        <h3 className="text-sm font-bold text-slate-900 group-hover:text-emerald-600 transition-colors line-clamp-1 mb-2">
           {tournament.title}
         </h3>
+
+        {/* Mega / Series / League Match Highlight Strip */}
+        {isMegaMatch && (
+          <div className="mb-2.5 px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200 flex items-center justify-between gap-2 text-[10px] font-mono text-amber-900">
+            <span className="font-bold">🏆 MEGA MATCH • GET KEY CODE</span>
+            <span className="font-semibold text-amber-700">
+              Need {tournament.seriesRequiredMatches || 7} Series Matches
+            </span>
+          </div>
+        )}
+        {isSeriesQualifierMatch && (
+          <div className="mb-2.5 px-2.5 py-1.5 rounded-lg bg-cyan-50 border border-cyan-200 flex items-center justify-between gap-2 text-[10px] font-mono text-cyan-950">
+            <span className="font-bold">⚡ SERIES MATCH • KILLS + STATS</span>
+            <span className="font-semibold text-cyan-700">
+              {isOpenEntryForStats ? "Open • Start Collecting" : "Counts +1 Mega Key"}
+            </span>
+          </div>
+        )}
+        {isLeagueTournament && (
+          <div className="mb-2.5 px-2.5 py-1.5 rounded-lg bg-indigo-50 border border-indigo-200 flex items-center justify-between gap-2 text-[10px] font-mono text-indigo-950">
+            <span className="font-bold">🏟️ LEAGUE + ELIMINATION</span>
+            <span className="font-semibold text-indigo-700">
+              Standalone League • No Mega Key
+            </span>
+          </div>
+        )}
+
+        {/* Eligibility Requirements Chip Row */}
+        {((tournament.eligibility?.minMatchesLast7Days || 0) > 0 ||
+          (tournament.eligibility?.minAvgKillsLast7Days || 0) > 0) && (
+          <div className="flex flex-wrap items-center gap-1 mb-2.5 text-[10px] font-mono">
+            {(tournament.eligibility?.minMatchesLast7Days || 0) > 0 && (
+              <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
+                7d: {tournament.eligibility?.minMatchesLast7Days}+ Matches
+              </span>
+            )}
+            {(tournament.eligibility?.minAvgKillsLast7Days || 0) > 0 && (
+              <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
+                7d: {tournament.eligibility?.minAvgKillsLast7Days}+ Avg Kills
+              </span>
+            )}
+          </div>
+        )}
 
         {/* Prize Pool Panel */}
         <div className="flex items-center justify-between p-2 rounded-lg bg-slate-50 border border-slate-200/80 mb-3">

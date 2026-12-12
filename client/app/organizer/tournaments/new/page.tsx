@@ -21,18 +21,37 @@ import {
 } from "lucide-react";
 import ImageDropzone from "@/components/ImageDropzone";
 
+function toLocalDateTimeInput(offsetMs: number): string {
+  const d = new Date(Date.now() + offsetMs);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 export default function NewTournamentWizardPage() {
   const router = useRouter();
   const [step, setStep] = useState(1);
   const [game, setGame] = useState<"bgmi" | "freefire">("bgmi");
-  const [format, setFormat] = useState<"solo" | "duo" | "squad">("squad");
+  const [matchType, setMatchType] = useState<"battle_royale" | "tdm_1v1" | "tdm_4v4">("battle_royale");
+  const [format, setFormat] = useState<"1v1" | "solo" | "duo" | "squad">("squad");
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [bannerUrl, setBannerUrl] = useState(
     "https://images.unsplash.com/photo-1542751371-adc38448a05e?w=800&auto=format&fit=crop&q=80"
   );
   const [youtubeStreamUrl, setYoutubeStreamUrl] = useState("");
-  const [entryFee, setEntryFee] = useState(100);
+  const [minMatchesLast7Days, setMinMatchesLast7Days] = useState(0);
+  const [minAvgKillsLast7Days, setMinAvgKillsLast7Days] = useState(0);
+  const [passCost, setPassCost] = useState(0);
+  const [allowPassBypass, setAllowPassBypass] = useState(true);
+  const [isMegaMatch, setIsMegaMatch] = useState(false);
+  const [seriesRequiredMatches, setSeriesRequiredMatches] = useState(7);
+  const [isLeagueTournament, setIsLeagueTournament] = useState(false);
+  const [leagueLobbySize, setLeagueLobbySize] = useState(25);
+  const [leagueGroupsCount, setLeagueGroupsCount] = useState(0);
+  const [leagueAdvancingSlots, setLeagueAdvancingSlots] = useState(25);
+  const [leagueEliminationRule, setLeagueEliminationRule] = useState(
+    "Registered teams are split into balanced League Groups after registration closes. Top squads per group advance to the Elimination Grand Final; remaining squads are eliminated. Winner is decided by Placement + Kill Points."
+  );
   const [prizePool, setPrizePool] = useState(15000);
   const [prizeRanks, setPrizeRanks] = useState([
     { rank: "1st Place (Champion)", reward: 7500, percentage: 50 },
@@ -40,7 +59,10 @@ export default function NewTournamentWizardPage() {
     { rank: "3rd Place (2nd Runner-Up)", reward: 3000, percentage: 20 },
   ]);
   const [maxSlots, setMaxSlots] = useState(25);
-  const [eventDate, setEventDate] = useState("2026-11-25T20:00");
+  const [visibility, setVisibility] = useState<"public" | "private">("public");
+  const [registrationStart, setRegistrationStart] = useState(() => toLocalDateTimeInput(0));
+  const [registrationEnd, setRegistrationEnd] = useState(() => toLocalDateTimeInput(23 * 60 * 60 * 1000));
+  const [eventDate, setEventDate] = useState(() => toLocalDateTimeInput(24 * 60 * 60 * 1000));
   const [firstPlacePoints, setFirstPlacePoints] = useState(15);
   const [killPoints, setKillPoints] = useState(1);
   const [rules, setRules] = useState(
@@ -88,8 +110,36 @@ export default function NewTournamentWizardPage() {
 
   const handlePublish = async (e: React.FormEvent) => {
     e.preventDefault();
-    setPublishing(true);
     setPublishError(null);
+
+    const startMs = new Date(registrationStart).getTime();
+    const matchMs = new Date(eventDate).getTime();
+    const closeMs = new Date(registrationEnd).getTime();
+    if (isNaN(startMs)) {
+      setPublishError("Registration starting date & time is invalid.");
+      return;
+    }
+    if (isNaN(matchMs) || matchMs <= Date.now()) {
+      setPublishError("Scheduled match date & time must be in the future.");
+      return;
+    }
+    if (isNaN(closeMs) || closeMs <= startMs) {
+      setPublishError("Registration closing date & time must be after registration starting date & time.");
+      return;
+    }
+    if (closeMs > matchMs) {
+      setPublishError("Registration closing date & time cannot be after the scheduled match date & time.");
+      return;
+    }
+    if (isLeagueTournament && closeMs >= matchMs) {
+      setPublishError("For League Tournaments, registration must close before the Final Match Day.");
+      return;
+    }
+
+    const isPlainSeriesMatch =
+      visibility === "public" && !isMegaMatch && !isLeagueTournament && matchType !== "tdm_1v1";
+
+    setPublishing(true);
     try {
       const res = await fetch("/api/tournaments", {
         method: "POST",
@@ -97,15 +147,31 @@ export default function NewTournamentWizardPage() {
         body: JSON.stringify({
           title,
           game,
+          visibility,
+          matchType,
           format,
-          description: description || "Official competitive tournament with automated standings.",
+          description: description || "Official free-entry competitive tournament with automated standings.",
           bannerUrl,
           youtubeStreamUrl,
           streamUrl: youtubeStreamUrl,
-          entryFee,
+          entryFee: 0,
+          minMatchesLast7Days: isPlainSeriesMatch ? 0 : minMatchesLast7Days,
+          minAvgKillsLast7Days: isPlainSeriesMatch ? 0 : minAvgKillsLast7Days,
+          passCost: isPlainSeriesMatch ? 0 : passCost,
+          allowPassBypass: isPlainSeriesMatch ? false : allowPassBypass,
+          bypassPassCost: isPlainSeriesMatch ? 0 : 5,
+          isMegaMatch,
+          seriesRequiredMatches,
+          isLeagueTournament,
+          leagueLobbySize,
+          leagueGroupsCount,
+          leagueAdvancingSlots,
+          leagueEliminationRule,
           prizePool,
           prizeDistribution: prizeRanks,
           maxSlots,
+          registrationStart,
+          registrationEnd,
           eventDate,
           firstPlacePoints,
           killPoints,
@@ -119,7 +185,10 @@ export default function NewTournamentWizardPage() {
         setTitle("");
         setDescription("");
         setYoutubeStreamUrl("");
-        setEntryFee(100);
+        setMinMatchesLast7Days(0);
+        setMinAvgKillsLast7Days(0);
+        setPassCost(0);
+        setIsMegaMatch(false);
         setPrizePool(15000);
         setMaxSlots(25);
         setStep(1);
@@ -238,10 +307,195 @@ export default function NewTournamentWizardPage() {
 
                 <div>
                   <label className="block text-xs font-mono uppercase tracking-wider text-slate-500 mb-2 font-semibold">
-                    Tournament Format
+                    Tournament Type *
                   </label>
-                  <div className="grid grid-cols-3 gap-2.5">
-                    {(["solo", "duo", "squad"] as const).map((fmt) => (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 mb-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsMegaMatch(false);
+                        setIsLeagueTournament(false);
+                        setMinMatchesLast7Days(0);
+                        setMinAvgKillsLast7Days(0);
+                        setPassCost(matchType === "tdm_1v1" ? 5 : 0);
+                        setAllowPassBypass(false);
+                      }}
+                      className={`p-3 rounded-lg border text-left transition-all ${
+                        !isMegaMatch && !isLeagueTournament
+                          ? "border-emerald-600 bg-emerald-50/50 text-slate-900 shadow-xs"
+                          : "border-slate-200 bg-white text-slate-600 hover:border-slate-300"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="font-bold text-xs text-slate-900">⚡ Series / Standard Match</span>
+                        {!isMegaMatch && !isLeagueTournament && <span className="text-emerald-700 font-bold">✓</span>}
+                      </div>
+                      <div className="text-[10px] text-slate-500 mt-0.5">
+                        Collect kills &amp; matches (counts for 7d stats &amp; Mega Match keys) or 1v1 TDM.
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsMegaMatch(true);
+                        setIsLeagueTournament(false);
+                      }}
+                      className={`p-3 rounded-lg border text-left transition-all ${
+                        isMegaMatch
+                          ? "border-amber-500 bg-amber-50/70 text-slate-900 shadow-xs"
+                          : "border-slate-200 bg-white text-slate-600 hover:border-slate-300"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="font-bold text-xs text-amber-950">🏆 Mega Match</span>
+                        {isMegaMatch && <span className="text-amber-700 font-bold">✓</span>}
+                      </div>
+                      <div className="text-[10px] text-slate-600 mt-0.5">
+                        Real prize pool finale: Series Key Codes, {seriesRequiredMatches}-match qualifier &amp; reminders.
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsMegaMatch(false);
+                        setIsLeagueTournament(true);
+                        if (maxSlots < 50) setMaxSlots(100);
+                        if (
+                          new Date(eventDate).getTime() <=
+                          new Date(registrationEnd).getTime() + 2 * 60 * 60 * 1000
+                        ) {
+                          setEventDate(toLocalDateTimeInput(48 * 60 * 60 * 1000));
+                        }
+                      }}
+                      className={`p-3 rounded-lg border text-left transition-all ${
+                        isLeagueTournament
+                          ? "border-indigo-600 bg-indigo-50/70 text-slate-900 shadow-xs"
+                          : "border-slate-200 bg-white text-slate-600 hover:border-slate-300"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="font-bold text-xs text-indigo-950">🏟️ League Tournament</span>
+                        {isLeagueTournament && <span className="text-indigo-700 font-bold">✓</span>}
+                      </div>
+                      <div className="text-[10px] text-slate-600 mt-0.5">
+                        Every player registers; after closing date create League + Elimination fixtures &amp; mail/msg all.
+                      </div>
+                    </button>
+                  </div>
+
+                  {isMegaMatch && (
+                    <div className="p-3 rounded-lg bg-amber-50/60 border border-amber-200 flex items-center justify-between gap-3 text-xs">
+                      <span className="font-semibold text-amber-950">
+                        Qualifying Matches Required in Series:
+                      </span>
+                      <input
+                        type="number"
+                        min="1"
+                        max="30"
+                        value={seriesRequiredMatches}
+                        onChange={(e) => setSeriesRequiredMatches(Number(e.target.value))}
+                        className="w-20 rounded border border-amber-300 bg-white px-2.5 py-1 text-xs font-mono font-bold text-slate-900"
+                      />
+                    </div>
+                  )}
+
+                  {isLeagueTournament && (
+                    <div className="p-3.5 rounded-lg bg-indigo-50/60 border border-indigo-200 space-y-2.5 text-xs">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                        <div>
+                          <label className="block text-[10px] font-mono uppercase text-indigo-900 font-bold mb-1">
+                            Lobby Size / Match
+                          </label>
+                          <input
+                            type="number"
+                            min="2"
+                            max="100"
+                            value={leagueLobbySize}
+                            onChange={(e) => setLeagueLobbySize(Number(e.target.value))}
+                            className="w-full rounded border border-indigo-300 bg-white px-2.5 py-1.5 text-xs font-mono font-bold"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-mono uppercase text-indigo-900 font-bold mb-1">
+                            Groups (0 = Auto)
+                          </label>
+                          <input
+                            type="number"
+                            min="0"
+                            max="32"
+                            value={leagueGroupsCount}
+                            onChange={(e) => setLeagueGroupsCount(Number(e.target.value))}
+                            className="w-full rounded border border-indigo-300 bg-white px-2.5 py-1.5 text-xs font-mono font-bold"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-mono uppercase text-indigo-900 font-bold mb-1">
+                            Advancing Finalists
+                          </label>
+                          <input
+                            type="number"
+                            min="1"
+                            max="100"
+                            value={leagueAdvancingSlots}
+                            onChange={(e) => setLeagueAdvancingSlots(Number(e.target.value))}
+                            className="w-full rounded border border-indigo-300 bg-white px-2.5 py-1.5 text-xs font-mono font-bold"
+                          />
+                        </div>
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-mono uppercase text-indigo-900 font-bold mb-1">
+                          Elimination &amp; Winner Rules (Emailed/Messaged with Fixture)
+                        </label>
+                        <textarea
+                          rows={2}
+                          value={leagueEliminationRule}
+                          onChange={(e) => setLeagueEliminationRule(e.target.value)}
+                          className="w-full rounded border border-indigo-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-xs font-mono uppercase tracking-wider text-slate-500 mb-2 font-semibold">
+                    Match Mode &amp; Format
+                  </label>
+                  <div className="grid grid-cols-3 gap-2 mb-3">
+                    {([
+                      { key: "battle_royale", label: "Battle Royale" },
+                      { key: "tdm_1v1", label: "1v1 TDM (5 Passes)" },
+                      { key: "tdm_4v4", label: "4v4 TDM" },
+                    ] as const).map((m) => (
+                      <button
+                        key={m.key}
+                        type="button"
+                        onClick={() => {
+                          setMatchType(m.key);
+                          if (m.key === "tdm_1v1") {
+                            setFormat("1v1");
+                            setPassCost(5);
+                            setMaxSlots(2);
+                          } else if (format === "1v1") {
+                            setFormat("squad");
+                            setPassCost(0);
+                            setMaxSlots(25);
+                          }
+                        }}
+                        className={`py-2 px-2 rounded-lg border text-[11px] font-bold font-mono transition-all ${
+                          matchType === m.key
+                            ? "border-indigo-600 bg-indigo-600 text-white shadow-xs"
+                            : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="grid grid-cols-4 gap-2">
+                    {(["1v1", "solo", "duo", "squad"] as const).map((fmt) => (
                       <button
                         key={fmt}
                         type="button"
@@ -270,6 +524,97 @@ export default function NewTournamentWizardPage() {
                     onChange={(e) => setTitle(e.target.value)}
                     className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-emerald-600 shadow-xs"
                   />
+                </div>
+
+                {/* Visibility + Registration Opening/Closing + Match Schedule */}
+                <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 space-y-3">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
+                    <span className="text-xs font-mono font-bold uppercase tracking-wider text-slate-700">
+                      Registration Window &amp; Schedule *
+                    </span>
+                    <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-[11px] font-semibold">
+                      <button
+                        type="button"
+                        onClick={() => setVisibility("public")}
+                        className={`px-2.5 py-1 rounded-md transition-colors cursor-pointer ${
+                          visibility === "public"
+                            ? "bg-emerald-600 text-white"
+                            : "text-slate-600 hover:text-slate-900"
+                        }`}
+                      >
+                        Public Event
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setVisibility("private")}
+                        className={`px-2.5 py-1 rounded-md transition-colors cursor-pointer ${
+                          visibility === "private"
+                            ? "bg-purple-600 text-white"
+                            : "text-slate-600 hover:text-slate-900"
+                        }`}
+                      >
+                        Private (Invite Only)
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                        Registration Start Date *
+                      </label>
+                      <input
+                        type="datetime-local"
+                        required
+                        value={registrationStart}
+                        onChange={(e) => setRegistrationStart(e.target.value)}
+                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-mono text-slate-900 focus:outline-none focus:border-emerald-600 shadow-xs"
+                      />
+                      <span className="text-[10px] text-slate-500 mt-0.5 block">
+                        Defaults to creation date/time
+                      </span>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                        Registration Close Date *
+                      </label>
+                      <input
+                        type="datetime-local"
+                        required
+                        min={registrationStart}
+                        max={eventDate}
+                        value={registrationEnd}
+                        onChange={(e) => setRegistrationEnd(e.target.value)}
+                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-mono text-slate-900 focus:outline-none focus:border-emerald-600 shadow-xs"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                        {isLeagueTournament
+                          ? "Final Match Date & Time * (League Finale)"
+                          : "Scheduled Match Date *"}
+                      </label>
+                      <input
+                        type="datetime-local"
+                        required
+                        value={eventDate}
+                        onChange={(e) => {
+                          setEventDate(e.target.value);
+                          if (registrationEnd && new Date(registrationEnd) > new Date(e.target.value)) {
+                            setRegistrationEnd(e.target.value);
+                          }
+                        }}
+                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-mono text-slate-900 focus:outline-none focus:border-emerald-600 shadow-xs"
+                      />
+                      {isLeagueTournament && (
+                        <span className="text-[10px] text-indigo-700 mt-0.5 block">
+                          League fixtures unlock publicly after close &amp; end on Final Match Day
+                        </span>
+                      )}
+                    </div>
+                  </div>
                 </div>
 
                 <div>
@@ -366,19 +711,61 @@ export default function NewTournamentWizardPage() {
             {/* Step 3 */}
             {step === 3 && (
               <div className="space-y-4">
+                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 flex items-center justify-between">
+                  <span>
+                    <strong>Free Entry (₹0 — India Compliant):</strong> No monetary entry fee is charged to players.
+                  </span>
+                  <span className="font-mono font-bold text-emerald-700">₹0 ENTRY</span>
+                </div>
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">
-                      Entry Fee (₹ INR) — Set 0 for Free
-                    </label>
-                    <input
-                      type="number"
-                      min="0"
-                      value={entryFee}
-                      onChange={(e) => setEntryFee(Number(e.target.value))}
-                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-mono text-slate-900 focus:outline-none focus:border-emerald-600 shadow-xs"
-                    />
-                  </div>
+                  {(isMegaMatch || isLeagueTournament || matchType === "tdm_1v1") ? (
+                    <>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          Min Matches (Last 7 Days) — 0 = No Requirement
+                        </label>
+                        <input
+                          type="number"
+                          min="0"
+                          value={minMatchesLast7Days}
+                          onChange={(e) => setMinMatchesLast7Days(Number(e.target.value))}
+                          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-mono text-slate-900 focus:outline-none focus:border-emerald-600 shadow-xs"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          Min Avg Kills (Last 7 Days) — 0 = No Requirement
+                        </label>
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.5"
+                          value={minAvgKillsLast7Days}
+                          onChange={(e) => setMinAvgKillsLast7Days(Number(e.target.value))}
+                          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-mono text-slate-900 focus:outline-none focus:border-emerald-600 shadow-xs"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          Required Arena Passes (e.g. 5 for 1v1 TDM)
+                        </label>
+                        <input
+                          type="number"
+                          min="0"
+                          value={passCost}
+                          onChange={(e) => setPassCost(Number(e.target.value))}
+                          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-mono text-amber-800 font-bold focus:outline-none focus:border-emerald-600 shadow-xs"
+                        />
+                      </div>
+                    </>
+                  ) : (
+                    <div className="sm:col-span-2 p-3 rounded-xl bg-cyan-50 border border-cyan-200 text-xs text-cyan-950 font-medium">
+                      ⚡ <strong>Series Match:</strong> Open free entry (0 Passes, no 7-day matches or kill gates) so players can collect kills &amp; Mega Match Series Key credits.
+                    </div>
+                  )}
 
                   <div>
                     <label className="block text-xs font-medium text-slate-700 mb-1">
@@ -395,7 +782,7 @@ export default function NewTournamentWizardPage() {
 
                   <div>
                     <label className="block text-xs font-medium text-slate-700 mb-1">
-                      Maximum Squad Slots
+                      Maximum Slots
                     </label>
                     <input
                       type="number"
@@ -409,14 +796,56 @@ export default function NewTournamentWizardPage() {
 
                   <div>
                     <label className="block text-xs font-medium text-slate-700 mb-1">
-                      Scheduled Date &amp; Time
+                      Registration Start Date &amp; Time *
                     </label>
                     <input
                       type="datetime-local"
-                      value={eventDate}
-                      onChange={(e) => setEventDate(e.target.value)}
+                      required
+                      value={registrationStart}
+                      onChange={(e) => setRegistrationStart(e.target.value)}
                       className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-mono text-slate-900 focus:outline-none focus:border-emerald-600 shadow-xs"
                     />
+                    <span className="text-[10px] text-slate-500 mt-1 block">
+                      Defaults to creation date &amp; time.
+                    </span>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      Registration Close Date &amp; Time *
+                    </label>
+                    <input
+                      type="datetime-local"
+                      required
+                      min={registrationStart}
+                      max={eventDate}
+                      value={registrationEnd}
+                      onChange={(e) => setRegistrationEnd(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-mono text-slate-900 focus:outline-none focus:border-emerald-600 shadow-xs"
+                    />
+                  </div>
+                </div>
+
+                <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50 space-y-2.5 text-xs">
+                  {(isMegaMatch || isLeagueTournament || matchType === "tdm_1v1") && (
+                    <label className="flex items-center gap-2 font-semibold text-slate-800 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={allowPassBypass}
+                        onChange={(e) => setAllowPassBypass(e.target.checked)}
+                      />
+                      <span>Allow High-Priority 5-Pass Bypass if player doesn&apos;t meet 7-day requirements</span>
+                    </label>
+                  )}
+                  <div className="text-[11px] font-mono text-slate-600">
+                    Selected Tournament Type (configured in Step 1):{" "}
+                    <strong className="text-slate-900">
+                      {isMegaMatch
+                        ? `🏆 Mega Match (${seriesRequiredMatches} Series Matches Required)`
+                        : isLeagueTournament
+                        ? "🏟️ League Tournament"
+                        : "⚡ Series / Standard Match"}
+                    </strong>
                   </div>
                 </div>
 

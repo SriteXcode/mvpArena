@@ -31,7 +31,8 @@ export interface MockTournament {
   title: string;
   slug: string;
   game: "bgmi" | "freefire";
-  format: "solo" | "duo" | "squad";
+  matchType?: "battle_royale" | "tdm_1v1" | "tdm_4v4";
+  format: "1v1" | "solo" | "duo" | "squad";
   organizerName: string;
   organizerVerified: boolean;
   bannerUrl: string;
@@ -42,9 +43,29 @@ export interface MockTournament {
   registrationEnd: string;
   tournamentDate: string;
   rawDate?: string;
-  status: "registration_open" | "live" | "completed";
+  status: "registration_open" | "live" | "completed" | "cancelled";
   rules: string;
   tag?: "daily" | "weekend_mega" | "mega_prize" | "regular";
+  visibility?: "public" | "private";
+  passCost?: number;
+  allowPassBypass?: boolean;
+  bypassPassCost?: number;
+  eligibility?: {
+    minMatchesLast7Days: number;
+    minAvgKillsLast7Days: number;
+  };
+  isMegaMatch?: boolean;
+  seriesRequiredMatches?: number;
+  qualifierLockAt?: string;
+  overflowStatus?: string;
+  isLeagueTournament?: boolean;
+  leagueConfig?: {
+    lobbySize: number;
+    groupsCount: number;
+    advancingSlots: number;
+    eliminationRule: string;
+    fixturesGenerated: boolean;
+  };
   isLiveStreamed?: boolean;
   streamUrl?: string;
   youtubeStreamUrl?: string;
@@ -160,12 +181,17 @@ export const MOCK_TOURNAMENTS: MockTournament[] = [
     title: "BGMI Pro Scrims Season 4",
     slug: "bgmi-pro-scrims-s4",
     game: "bgmi",
+    matchType: "battle_royale",
     format: "squad",
     organizerName: "Nova Esports Hub",
     organizerVerified: true,
     bannerUrl: "https://images.unsplash.com/photo-1542751371-adc38448a05e?w=800&auto=format&fit=crop&q=80",
-    entryFee: 100,
+    entryFee: 0,
     prizePool: 15000,
+    passCost: 0,
+    allowPassBypass: true,
+    bypassPassCost: 5,
+    eligibility: { minMatchesLast7Days: 3, minAvgKillsLast7Days: 2 },
     maxSlots: 25,
     registeredSlots: 22,
     registrationEnd: "Today, 6:00 PM",
@@ -185,12 +211,17 @@ export const MOCK_TOURNAMENTS: MockTournament[] = [
     title: "Free Fire MAX Clash Cup",
     slug: "ff-max-clash-cup",
     game: "freefire",
+    matchType: "battle_royale",
     format: "squad",
     organizerName: "Phoenix Gaming Guild",
     organizerVerified: true,
     bannerUrl: "https://images.unsplash.com/photo-1511512578047-dfb367046420?w=800&auto=format&fit=crop&q=80",
-    entryFee: 50,
+    entryFee: 0,
     prizePool: 8000,
+    passCost: 0,
+    allowPassBypass: true,
+    bypassPassCost: 5,
+    eligibility: { minMatchesLast7Days: 2, minAvgKillsLast7Days: 1.5 },
     maxSlots: 24,
     registeredSlots: 24,
     registrationEnd: "Closed",
@@ -210,12 +241,17 @@ export const MOCK_TOURNAMENTS: MockTournament[] = [
     title: "BGMI Underdog Championship #12",
     slug: "bgmi-underdog-champ-12",
     game: "bgmi",
+    matchType: "battle_royale",
     format: "squad",
     organizerName: "Night Ops India",
     organizerVerified: true,
     bannerUrl: "https://images.unsplash.com/photo-1538481199705-c710c4e965fc?w=800&auto=format&fit=crop&q=80",
     entryFee: 0,
     prizePool: 5000,
+    passCost: 0,
+    allowPassBypass: false,
+    bypassPassCost: 5,
+    eligibility: { minMatchesLast7Days: 0, minAvgKillsLast7Days: 0 },
     maxSlots: 25,
     registeredSlots: 19,
     registrationEnd: "In 2 days",
@@ -232,21 +268,26 @@ export const MOCK_TOURNAMENTS: MockTournament[] = [
   },
   {
     id: "tour_ff_02",
-    title: "Free Fire Solo Blitz #05",
-    slug: "ff-solo-blitz-05",
-    game: "freefire",
-    format: "solo",
+    title: "BGMI 1v1 TDM Arena Showdown",
+    slug: "bgmi-1v1-tdm-showdown",
+    game: "bgmi",
+    matchType: "tdm_1v1",
+    format: "1v1",
     organizerName: "Apex Community",
-    organizerVerified: false,
+    organizerVerified: true,
     bannerUrl: "https://images.unsplash.com/photo-1550745165-9bc0b252726f?w=800&auto=format&fit=crop&q=80",
-    entryFee: 30,
+    entryFee: 0,
     prizePool: 3000,
-    maxSlots: 48,
-    registeredSlots: 35,
+    passCost: 5,
+    allowPassBypass: false,
+    bypassPassCost: 5,
+    eligibility: { minMatchesLast7Days: 0, minAvgKillsLast7Days: 0 },
+    maxSlots: 2,
+    registeredSlots: 1,
     registrationEnd: "In 3 days",
     tournamentDate: "Monday, 6:00 PM IST",
     status: "registration_open",
-    rules: "Solo survival rules. Teaming will lead to permanent ban.",
+    rules: "1v1 Warehouse TDM. First to 40 kills wins. Requires 5 Arena Passes to enter (refunded if cancelled).",
     scoringRules: {
       firstPlacePoints: 10,
       killPoints: 1,
@@ -257,12 +298,15 @@ export const MOCK_TOURNAMENTS: MockTournament[] = [
     title: "BGMI Morning Masters Cup",
     slug: "bgmi-morning-masters-01",
     game: "bgmi",
+    matchType: "battle_royale",
     format: "squad",
     organizerName: "Nova Esports Hub",
     organizerVerified: true,
     bannerUrl: "https://images.unsplash.com/photo-1542751371-adc38448a05e?w=800&auto=format&fit=crop&q=80",
-    entryFee: 80,
+    entryFee: 0,
     prizePool: 10000,
+    passCost: 0,
+    eligibility: { minMatchesLast7Days: 0, minAvgKillsLast7Days: 0 },
     maxSlots: 25,
     registeredSlots: 25,
     registrationEnd: "Completed",
@@ -279,12 +323,15 @@ export const MOCK_TOURNAMENTS: MockTournament[] = [
     title: "Free Fire Afternoon Rush #02",
     slug: "ff-afternoon-rush-02",
     game: "freefire",
+    matchType: "battle_royale",
     format: "duo",
     organizerName: "Phoenix Gaming Guild",
     organizerVerified: true,
     bannerUrl: "https://images.unsplash.com/photo-1511512578047-dfb367046420?w=800&auto=format&fit=crop&q=80",
-    entryFee: 40,
+    entryFee: 0,
     prizePool: 6000,
+    passCost: 0,
+    eligibility: { minMatchesLast7Days: 0, minAvgKillsLast7Days: 0 },
     maxSlots: 30,
     registeredSlots: 18,
     registrationEnd: "Tomorrow, 1:00 PM",
@@ -301,12 +348,17 @@ export const MOCK_TOURNAMENTS: MockTournament[] = [
     title: "BGMI Midnight Mayhem",
     slug: "bgmi-midnight-mayhem-08",
     game: "bgmi",
+    matchType: "battle_royale",
     format: "squad",
     organizerName: "Night Ops India",
     organizerVerified: true,
     bannerUrl: "https://images.unsplash.com/photo-1538481199705-c710c4e965fc?w=800&auto=format&fit=crop&q=80",
-    entryFee: 150,
+    entryFee: 0,
     prizePool: 20000,
+    passCost: 0,
+    allowPassBypass: true,
+    bypassPassCost: 5,
+    eligibility: { minMatchesLast7Days: 5, minAvgKillsLast7Days: 2.5 },
     maxSlots: 25,
     registeredSlots: 25,
     registrationEnd: "Live Now",
@@ -329,12 +381,15 @@ export const MOCK_TOURNAMENTS: MockTournament[] = [
     title: "BGMI Daily Prime Scrims #52",
     slug: "bgmi-daily-prime-scrims-52",
     game: "bgmi",
+    matchType: "battle_royale",
     format: "squad",
     organizerName: "Nova Esports Hub",
     organizerVerified: true,
     bannerUrl: "https://images.unsplash.com/photo-1542751371-adc38448a05e?w=800&auto=format&fit=crop&q=80",
-    entryFee: 50,
+    entryFee: 0,
     prizePool: 12000,
+    passCost: 0,
+    eligibility: { minMatchesLast7Days: 0, minAvgKillsLast7Days: 0 },
     maxSlots: 25,
     registeredSlots: 21,
     registrationEnd: "Today, 7:30 PM",
@@ -357,18 +412,25 @@ export const MOCK_TOURNAMENTS: MockTournament[] = [
     title: "Free Fire Weekend All-Day Mega Contest",
     slug: "ff-weekend-all-day-mega-contest",
     game: "freefire",
+    matchType: "battle_royale",
     format: "squad",
     organizerName: "Phoenix Gaming Guild",
     organizerVerified: true,
     bannerUrl: "https://images.unsplash.com/photo-1511512578047-dfb367046420?w=800&auto=format&fit=crop&q=80",
-    entryFee: 150,
+    entryFee: 0,
     prizePool: 250000,
-    maxSlots: 100,
-    registeredSlots: 84,
+    passCost: 0,
+    allowPassBypass: true,
+    bypassPassCost: 5,
+    eligibility: { minMatchesLast7Days: 5, minAvgKillsLast7Days: 2 },
+    isMegaMatch: true,
+    seriesRequiredMatches: 7,
+    maxSlots: 24,
+    registeredSlots: 18,
     registrationEnd: "Saturday, 10:00 AM",
     tournamentDate: "Saturday, 11:00 AM - 9:00 PM IST",
     status: "registration_open",
-    rules: "All-Day Weekend Marathon! 4 Stages: Qualifiers (11 AM), Quarters (2 PM), Semis (5 PM), Grand Finals (8 PM). Live on PlayArena Streams.",
+    rules: "Mega Match Series! Click Interested to receive your Series Key Code and count 7 qualifying matches before the 1-day lock.",
     tag: "weekend_mega",
     isLiveStreamed: true,
     youtubeStreamUrl: "https://www.youtube.com/watch?v=5qap5aO4i9A",
@@ -385,18 +447,25 @@ export const MOCK_TOURNAMENTS: MockTournament[] = [
     title: "PlayArena Grand National Championship (₹5 Lakhs)",
     slug: "playarena-grand-national-championship-5l",
     game: "bgmi",
+    matchType: "battle_royale",
     format: "squad",
     organizerName: "Nova Esports Hub",
     organizerVerified: true,
     bannerUrl: "https://images.unsplash.com/photo-1538481199705-c710c4e965fc?w=800&auto=format&fit=crop&q=80",
-    entryFee: 499,
+    entryFee: 0,
     prizePool: 500000,
-    maxSlots: 128,
-    registeredSlots: 112,
+    passCost: 0,
+    allowPassBypass: true,
+    bypassPassCost: 5,
+    eligibility: { minMatchesLast7Days: 7, minAvgKillsLast7Days: 3 },
+    isMegaMatch: true,
+    seriesRequiredMatches: 7,
+    maxSlots: 25,
+    registeredSlots: 20,
     registrationEnd: "Sunday, 1:00 PM",
     tournamentDate: "Sunday, 2:00 PM IST",
     status: "registration_open",
-    rules: "Mega Prize Pool Invitational! ₹2,50,000 for 1st Place, ₹1,25,000 for 2nd, ₹75,000 for 3rd, ₹50,000 for MVP Top Fragger. Direct UPI wire transfer within 3 hours.",
+    rules: "Mega Prize Pool Invitational! Complete 7 Series Matches with your Series Key Code. Overflow teams enter Play-In / Multi-Group League Heats 1 day prior.",
     tag: "mega_prize",
     isLiveStreamed: true,
     youtubeStreamUrl: "https://www.youtube.com/watch?v=_Fl1DH64V7A&list=RD_Fl1DH64V7A&start_radio=1",

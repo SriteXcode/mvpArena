@@ -30,6 +30,15 @@ function JoinContent() {
   const tournamentIdParam = searchParams.get("tid") || "";
   const teamNameParam = searchParams.get("team") || "Squad Roster";
   const friendParam = searchParams.get("friend") || "";
+  const refParam = searchParams.get("ref") || "";
+
+  useEffect(() => {
+    if (refParam && typeof window !== "undefined") {
+      try {
+        localStorage.setItem("mvp_ref_code", refParam.trim().toUpperCase());
+      } catch {}
+    }
+  }, [refParam]);
 
   const [tournament, setTournament] = useState<any>({
     id: tournamentIdParam,

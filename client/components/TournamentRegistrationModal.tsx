@@ -22,7 +22,6 @@ import { MockTournament } from "@/lib/mockData";
 import { formatINR } from "@/lib/utils";
 import { useAuth } from "@/lib/context/AuthContext";
 import { useToast } from "@/lib/context/ToastContext";
-import { processRazorpayPayment } from "@/lib/razorpay";
 
 interface TournamentRegistrationModalProps {
   isOpen: boolean;
@@ -37,7 +36,7 @@ export default function TournamentRegistrationModal({
   tournament,
   onRegistrationSuccess,
 }: TournamentRegistrationModalProps) {
-  const { user: authUser } = useAuth();
+  const { user: authUser, refreshUser, openAuthModal } = useAuth();
   const toast = useToast();
   const [step, setStep] = useState<number>(1);
   const [teamName, setTeamName] = useState<string>("Team SoulFire");
@@ -46,8 +45,14 @@ export default function TournamentRegistrationModal({
   const [searching, setSearching] = useState<boolean>(false);
   const [searchResult, setSearchResult] = useState<any>(null);
 
+  const [eligibilityData, setEligibilityData] = useState<any>(null);
+  const [loadingEligibility, setLoadingEligibility] = useState<boolean>(false);
+  const [entryMode, setEntryMode] = useState<"standard" | "high_priority">("standard");
+  const [seriesKeyCode, setSeriesKeyCode] = useState<string>("");
+
   // Roster of teammates
-  const maxSlots = tournament.format === "solo" ? 1 : tournament.format === "duo" ? 2 : 4;
+  const isSinglePlayerFormat = tournament.format === "solo" || tournament.format === "1v1";
+  const maxSlots = isSinglePlayerFormat ? 1 : tournament.format === "duo" ? 2 : 4;
   const captainName = authUser?.name || authUser?.username || "Team Captain";
   const captainProfile = authUser?.gameProfiles?.find(
     (p: any) => p.game?.toLowerCase() === tournament.game?.toLowerCase()
@@ -102,7 +107,7 @@ export default function TournamentRegistrationModal({
   }, [isOpen, authUser, tournament.game]);
 
   React.useEffect(() => {
-    if (isOpen && tournament.format !== "solo") {
+    if (isOpen && !isSinglePlayerFormat) {
       fetch("/api/teams/my-team")
         .then((res) => res.json())
         .then((res) => {
@@ -112,7 +117,23 @@ export default function TournamentRegistrationModal({
         })
         .catch(() => {});
     }
-  }, [isOpen, tournament.format]);
+  }, [isOpen, isSinglePlayerFormat]);
+
+  React.useEffect(() => {
+    if (isOpen && authUser) {
+      setLoadingEligibility(true);
+      setErrorMsg(null);
+      fetch(`/api/tournaments/${tournament.id}/eligibility?entryMode=${entryMode}`)
+        .then((res) => res.json())
+        .then((res) => {
+          if (res.success && res.data) {
+            setEligibilityData(res.data);
+          }
+        })
+        .catch(() => {})
+        .finally(() => setLoadingEligibility(false));
+    }
+  }, [isOpen, authUser, tournament.id, entryMode]);
 
   const handle1ClickAutofill = () => {
     if (!savedTeam) return;
@@ -292,7 +313,7 @@ export default function TournamentRegistrationModal({
     window.open(`https://api.whatsapp.com/send?text=${text}`, "_blank");
   };
 
-  const completeRegistrationRequest = async (paymentId?: string) => {
+  const completeRegistrationRequest = async () => {
     try {
       const activeCaptainProfile = authUser?.gameProfiles?.find(
         (p: any) => p.game?.toLowerCase() === tournament.game?.toLowerCase()
@@ -302,22 +323,22 @@ export default function TournamentRegistrationModal({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          teamName,
+          teamName: isSinglePlayerFormat ? (authUser?.name || captainIgn || captainName) : teamName,
           format: tournament.format,
           captainGameId: activeCaptainProfile?.gameId || "",
           captainInGameName: activeCaptainProfile?.inGameName || "",
           invitedMembers,
           matchStartTime: tournament.rawDate || new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString(),
-          razorpayPaymentId: paymentId,
+          entryMode,
+          seriesKeyCode: seriesKeyCode.trim() || undefined,
         }),
       });
 
       const data = await res.json();
       if (data.success && data.data) {
+        await refreshUser();
         toast.success(
-          paymentId 
-            ? "Payment verified! Tournament registration confirmed." 
-            : "Tournament registration confirmed! Squad token active.",
+          data.message || "Tournament registration confirmed! Squad token active.",
           "Registration Complete"
         );
         onRegistrationSuccess(data.data);
@@ -327,85 +348,21 @@ export default function TournamentRegistrationModal({
         toast.error(data.message || "Failed to confirm registration.", "Registration Error");
       }
     } catch {
-      // Fallback in-memory success
-      const matchTime = tournament.tournamentDate ? new Date(tournament.tournamentDate).getTime() : 0;
-      const tenMinCutoff = matchTime > 0 ? matchTime - 10 * 60 * 1000 : 0;
-      const isWithinTenMinutes = matchTime === 0 || Date.now() >= tenMinCutoff;
-
-      const fallbackRecord = {
-        tournamentId: tournament.id,
-        teamName,
-        format: tournament.format,
-        squadToken: generatedToken,
-        members: invitedMembers,
-        maxMembers: maxSlots,
-        isEarlyLocked: true,
-        rosterLockedAt: (tenMinCutoff > 0 ? new Date(tenMinCutoff) : new Date(Date.now() + 10 * 60 * 1000)).toISOString(),
-        roomCredentials: isWithinTenMinutes && (tournament as any).matchRoomCredentials?.roomId
-          ? {
-              roomId: (tournament as any).matchRoomCredentials.roomId,
-              roomPassword: (tournament as any).matchRoomCredentials.roomPassword,
-            }
-          : undefined,
-      };
-      toast.success("Tournament registration locked! Squad token active.", "Registration Confirmed");
-      onRegistrationSuccess(fallbackRecord);
-      onClose();
+      setErrorMsg("Network error while registering. Please retry.");
+      toast.error("Network error while registering. Please retry.", "Connection Error");
     } finally {
       setSubmitting(false);
     }
   };
 
   const handleFinalizeRegistration = async () => {
+    if (!authUser) {
+      openAuthModal("login");
+      return;
+    }
     setSubmitting(true);
     setErrorMsg(null);
-
-    // If entry fee > 0, trigger Razorpay payment
-    const activeTourneyId = (tournament as any)._id || tournament.id;
-
-    if (tournament.entryFee > 0) {
-      await processRazorpayPayment({
-        tournamentId: activeTourneyId,
-        tournamentTitle: tournament.title,
-        amount: tournament.entryFee,
-        user: {
-          name: authUser?.name || captainName,
-          email: authUser?.email || "athlete@mvparena.gg",
-          whatsappNumber: authUser?.whatsappNumber || "",
-        },
-        onSuccess: async (paymentData) => {
-          try {
-            // Verify payment signature on backend
-            const verifyRes = await fetch("/api/payments/razorpay/verify", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                ...paymentData,
-                tournamentId: activeTourneyId,
-              }),
-            });
-            const verifyData = await verifyRes.json();
-            if (verifyData.success) {
-              await completeRegistrationRequest(paymentData.razorpayPaymentId);
-            } else {
-              setErrorMsg(verifyData.error || "Payment signature verification failed.");
-              toast.error(verifyData.error || "Payment verification failed.", "Payment Error");
-              setSubmitting(false);
-            }
-          } catch {
-            await completeRegistrationRequest(paymentData.razorpayPaymentId);
-          }
-        },
-        onFailure: (error) => {
-          setErrorMsg(error);
-          toast.error(error, "Payment Cancelled");
-          setSubmitting(false);
-        },
-      });
-    } else {
-      // Free tournament
-      await completeRegistrationRequest();
-    }
+    await completeRegistrationRequest();
   };
 
   return (
@@ -476,8 +433,118 @@ export default function TournamentRegistrationModal({
                 </div>
               </div>
 
+              {/* 7-Day Eligibility & Arena Pass Status */}
+              {authUser ? (
+                <div className="p-4 rounded-xl bg-white border border-slate-200 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-mono font-bold uppercase text-slate-700">
+                      Eligibility &amp; Pass Check
+                    </span>
+                    <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
+                      🎫 Balance: {eligibilityData?.stats?.passBalance ?? authUser.passBalance ?? 0} Passes
+                    </span>
+                  </div>
+
+                  {loadingEligibility ? (
+                    <div className="text-xs text-slate-500 font-mono">Checking last 7 days verified stats...</div>
+                  ) : eligibilityData?.isPrivateBypass ? (
+                    <div className="text-xs text-purple-800 bg-purple-50 border border-purple-200 rounded-lg p-2.5">
+                      Private Tournament — Free entry with no 7-day requirements or Pass cost.
+                    </div>
+                  ) : eligibilityData ? (
+                    <div className="space-y-2 text-xs">
+                      <div className="grid grid-cols-2 gap-2">
+                        <div className="p-2 rounded-lg bg-slate-50 border border-slate-200">
+                          <span className="text-[10px] font-mono text-slate-500 block">Matches (Last 7d)</span>
+                          <strong className="font-mono text-slate-900">
+                            {eligibilityData.stats.matchesLast7Days} / {eligibilityData.requirements.minMatchesLast7Days || "Any"}
+                          </strong>
+                        </div>
+                        <div className="p-2 rounded-lg bg-slate-50 border border-slate-200">
+                          <span className="text-[10px] font-mono text-slate-500 block">Avg Kills (Last 7d)</span>
+                          <strong className="font-mono text-slate-900">
+                            {eligibilityData.stats.avgKillsLast7Days} / {eligibilityData.requirements.minAvgKillsLast7Days || "Any"}
+                          </strong>
+                        </div>
+                      </div>
+
+                      {!eligibilityData.meets7DayStats && eligibilityData.canBypassWithPass && (
+                        <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 space-y-2">
+                          <p className="text-[11px] text-amber-900 font-medium">
+                            You don&apos;t meet the 7-day stats for free entry, but you can unlock <strong>High-Priority Entry</strong> using <strong>{eligibilityData.bypassPassCost} Passes</strong> (refunded if cancelled).
+                          </p>
+                          <label className="flex items-center gap-2 cursor-pointer text-xs font-bold text-amber-950">
+                            <input
+                              type="checkbox"
+                              checked={entryMode === "high_priority"}
+                              onChange={(e) => setEntryMode(e.target.checked ? "high_priority" : "standard")}
+                              className="rounded border-amber-400 text-emerald-600"
+                            />
+                            <span>Use {eligibilityData.bypassPassCost} Passes for High-Priority Entry</span>
+                          </label>
+                        </div>
+                      )}
+
+                      {!eligibilityData.eligible && eligibilityData.reasons?.length > 0 && (
+                        <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-[11px] text-rose-800 space-y-1">
+                          {eligibilityData.reasons.map((r: string, idx: number) => (
+                            <div key={idx}>• {r}</div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  ) : null}
+
+                  {/* Optional Mega Match Series Key Code */}
+                  {tournament.visibility !== "private" &&
+                    !tournament.isMegaMatch &&
+                    !tournament.isLeagueTournament && (
+                    <div className="pt-2 border-t border-slate-100 space-y-1.5">
+                      <label className="block text-[11px] font-mono font-bold uppercase text-cyan-800">
+                        ⚡ Mega Match Series Key Code (Counts +1 Match Toward Mega Pool)
+                      </label>
+                      <p className="text-[11px] text-slate-500">
+                        This match records kills &amp; matches for your 7-day stats. Attach your Mega Match key (<code className="font-mono font-semibold">MS-XXXXX</code>) below to log +1 toward your 7-match qualifier.
+                      </p>
+                      {eligibilityData?.activeSeriesKeys?.length > 0 && (
+                        <select
+                          value={seriesKeyCode}
+                          onChange={(e) => setSeriesKeyCode(e.target.value)}
+                          className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-mono text-slate-800"
+                        >
+                          <option value="">-- Select your active Mega Match Series Key --</option>
+                          {eligibilityData.activeSeriesKeys.map((k: any) => (
+                            <option key={k.seriesKeyCode} value={k.seriesKeyCode}>
+                              {k.seriesKeyCode} — {k.megaTournamentTitle} ({k.progress} matches)
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                      <input
+                        type="text"
+                        value={seriesKeyCode}
+                        onChange={(e) => setSeriesKeyCode(e.target.value.toUpperCase())}
+                        placeholder="Or enter Mega Match Series Key Code (e.g. MS-7X92K)"
+                        className="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-mono uppercase text-slate-900"
+                      />
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-between gap-2 text-xs">
+                  <span className="text-amber-900 font-medium">Sign in to verify your 7-day stats &amp; enroll for free.</span>
+                  <button
+                    type="button"
+                    onClick={() => openAuthModal("login")}
+                    className="px-3 py-1.5 rounded-lg bg-slate-900 text-white font-bold text-xs shrink-0"
+                  >
+                    Sign In
+                  </button>
+                </div>
+              )}
+
               {/* 1-Click Squad Autofill Banner */}
-              {savedTeam && tournament.format !== "solo" && (
+              {savedTeam && !isSinglePlayerFormat && (
                 <div className="p-3.5 rounded-xl bg-gradient-to-r from-emerald-50 to-teal-50 border border-emerald-200 flex items-center justify-between gap-3 shadow-xs">
                   <div className="flex items-center gap-2.5">
                     <Sparkles className="h-5 w-5 text-emerald-600 shrink-0" />
@@ -500,7 +567,7 @@ export default function TournamentRegistrationModal({
                 </div>
               )}
 
-              {tournament.format !== "solo" && (
+              {!isSinglePlayerFormat && (
                 <div>
                   <label className="block text-xs font-bold text-slate-800 uppercase font-mono tracking-wider mb-1.5">
                     Squad / Team Name
@@ -521,10 +588,10 @@ export default function TournamentRegistrationModal({
               <div className="pt-3 flex flex-col sm:flex-row justify-end">
                 <button
                   type="button"
-                  onClick={() => setStep(tournament.format === "solo" ? 3 : 2)}
+                  onClick={() => setStep(isSinglePlayerFormat ? 3 : 2)}
                   className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-slate-900 text-white font-semibold text-xs sm:text-sm hover:bg-emerald-600 transition-all shadow-xs w-full sm:w-auto"
                 >
-                  <span>{tournament.format === "solo" ? "Continue to Payment" : "Assemble Roster & Invite"}</span>
+                  <span>{isSinglePlayerFormat ? "Continue to Confirmation" : "Assemble Roster & Invite"}</span>
                   <ArrowRight className="h-4 w-4" />
                 </button>
               </div>
@@ -919,10 +986,17 @@ export default function TournamentRegistrationModal({
               {/* Tariff & Confirmation */}
               <div className="p-3.5 rounded-xl border border-slate-200 bg-white flex items-center justify-between text-xs">
                 <div>
-                  <span className="text-slate-500 block text-[10px] uppercase font-mono">Registration Fee</span>
-                  <strong className="text-base font-bold font-mono text-slate-900">
-                    {tournament.entryFee === 0 ? "FREE ENTRY" : `₹${tournament.entryFee}`}
+                  <span className="text-slate-500 block text-[10px] uppercase font-mono">Entry Cost</span>
+                  <strong className="text-base font-bold font-mono text-emerald-700">
+                    {eligibilityData?.requiredPasses > 0
+                      ? `FREE (₹0) + ${eligibilityData.requiredPasses} Arena Passes`
+                      : "FREE ENTRY (₹0)"}
                   </strong>
+                  {seriesKeyCode.trim() && (
+                    <span className="text-[11px] font-mono text-amber-700 block mt-0.5">
+                      Mega Series Key attached: {seriesKeyCode.trim()} (+1 match count)
+                    </span>
+                  )}
                 </div>
 
                 <div className="text-right">
@@ -935,7 +1009,7 @@ export default function TournamentRegistrationModal({
               <div className="pt-2 flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
                 <button
                   type="button"
-                  onClick={() => setStep(tournament.format === "solo" ? 1 : 2)}
+                  onClick={() => setStep(isSinglePlayerFormat ? 1 : 2)}
                   className="px-4 py-2.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 text-center"
                 >
                   Back
@@ -943,16 +1017,16 @@ export default function TournamentRegistrationModal({
                 <button
                   type="button"
                   onClick={handleFinalizeRegistration}
-                  disabled={submitting}
+                  disabled={submitting || (eligibilityData && !eligibilityData.eligible)}
                   className="inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs sm:text-sm transition-all shadow-md shadow-emerald-600/20 disabled:opacity-50 cursor-pointer text-center"
                 >
-                  <CreditCard className="h-4 w-4" />
+                  <ShieldCheck className="h-4 w-4" />
                   <span>
                     {submitting
-                      ? "Processing Transaction..."
-                      : tournament.entryFee > 0
-                      ? `Pay ₹${tournament.entryFee} & Lock Slot`
-                      : "Lock Slot & Start Countdown"}
+                      ? "Confirming Slot..."
+                      : eligibilityData?.requiredPasses > 0
+                      ? `Spend ${eligibilityData.requiredPasses} Passes & Lock Slot`
+                      : "Confirm Free Entry & Lock Slot"}
                   </span>
                 </button>
               </div>

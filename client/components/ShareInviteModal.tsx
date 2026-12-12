@@ -1,8 +1,9 @@
 "use client";
 
 import React, { useState } from "react";
-import { Share2, Copy, Check, MessageSquare, X, Users } from "lucide-react";
+import { Share2, Copy, Check, MessageSquare, X, Users, Sparkles } from "lucide-react";
 import { useToast } from "@/lib/context/ToastContext";
+import { useAuth } from "@/lib/context/AuthContext";
 
 interface ShareInviteModalProps {
   isOpen: boolean;
@@ -15,11 +16,15 @@ export default function ShareInviteModal({
   isOpen,
   onClose,
   tournamentTitle,
-  referralCode = "ARENA2026",
+  referralCode,
 }: ShareInviteModalProps) {
   const toast = useToast();
+  const { user } = useAuth();
   const [copied, setCopied] = useState(false);
-  const inviteUrl = `https://playarena.gg/join?ref=${referralCode}${
+
+  const activeCode = referralCode || user?.referralCode || "MVPARENA";
+  const origin = typeof window !== "undefined" ? window.location.origin : "https://mvparena.gg";
+  const inviteUrl = `${origin}/?auth=register&ref=${encodeURIComponent(activeCode)}${
     tournamentTitle ? `&event=${encodeURIComponent(tournamentTitle)}` : ""
   }`;
 
@@ -28,7 +33,7 @@ export default function ShareInviteModal({
   const handleCopy = () => {
     navigator.clipboard.writeText(inviteUrl);
     setCopied(true);
-    toast.info("Invite link copied to clipboard!", "Share Link");
+    toast.info("Referral invite link copied to clipboard!", "Share Link");
     setTimeout(() => setCopied(false), 2000);
   };
 
@@ -36,8 +41,8 @@ export default function ShareInviteModal({
     if (navigator.share) {
       try {
         await navigator.share({
-          title: "Join squad on MVP Arena",
-          text: `Join our tournament squad on MVP Arena! Register using code ${referralCode} to compete in upcoming scrims.`,
+          title: "Join MVP Arena — Free Entry Esports!",
+          text: `Sign up on MVP Arena with my referral code ${activeCode} and play your first free match within 24 hours!`,
           url: inviteUrl,
         });
       } catch {
@@ -49,7 +54,7 @@ export default function ShareInviteModal({
   };
 
   const whatsappShareUrl = `https://api.whatsapp.com/send?text=${encodeURIComponent(
-    `Join our squad on MVP Arena for official BGMI & Free Fire tournaments! Roster link: ${inviteUrl}`
+    `🎮 Join MVP Arena for FREE-ENTRY BGMI & Free Fire tournaments with real cash prizes!\n\n🔑 Use my Referral Code: *${activeCode}*\n👉 Sign up & play your first match within 24 hours:\n${inviteUrl}`
   )}`;
 
   return (
@@ -65,28 +70,27 @@ export default function ShareInviteModal({
         <div className="flex items-center gap-2 mb-1.5">
           <Users className="h-4 w-4 text-emerald-600" />
           <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider font-mono">
-            Invite Teammates
+            Refer Friends &amp; Earn Passes
           </h3>
         </div>
 
-        <p className="text-xs text-slate-600 mb-4">
-          Invite teammates to your roster. Squad members get instant match lobby credentials once registered.
+        <p className="text-xs text-slate-600 mb-3 leading-relaxed">
+          When a new player registers with your WhatsApp-verified referral link and completes their first public match within <strong>24 hours</strong>, you earn <strong>+1 Arena Pass</strong>. Collect <strong>5 Passes</strong> to play 1v1 TDM or High-Priority matches!
         </p>
 
-        {/* Code */}
-        <div className="mb-4 rounded-lg border border-slate-200 bg-slate-50 p-3 text-center">
-          <span className="text-[9px] font-mono uppercase text-slate-500 tracking-wider">
-            Squad Invite Code
+        <div className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50/70 p-3 text-center">
+          <span className="text-[9px] font-mono uppercase text-emerald-700 tracking-wider flex items-center justify-center gap-1">
+            <Sparkles className="h-3 w-3" />
+            Your Personal Referral Code
           </span>
-          <div className="text-xl font-bold font-mono tracking-widest text-emerald-600 mt-0.5">
-            {referralCode}
+          <div className="text-xl font-bold font-mono tracking-widest text-emerald-700 mt-0.5">
+            {activeCode}
           </div>
         </div>
 
-        {/* Link */}
         <div className="space-y-1.5 mb-5">
           <span className="text-xs font-semibold text-slate-700">
-            Direct Roster Link
+            Referral Signup Link
           </span>
           <div className="flex items-center gap-2">
             <input
@@ -114,7 +118,6 @@ export default function ShareInviteModal({
           </div>
         </div>
 
-        {/* Actions */}
         <div className="grid grid-cols-2 gap-2.5">
           <a
             href={whatsappShareUrl}

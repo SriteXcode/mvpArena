@@ -6,6 +6,8 @@ import Tournament from "@/models/Tournament";
 import User from "@/models/User";
 import Notification from "@/models/Notification";
 import { getCurrentUser } from "@/lib/auth";
+import { assertUniqueGameProfile } from "@/lib/gameProfiles";
+import { markReferralEnrolled } from "@/lib/passes";
 
 export async function POST(req: Request) {
   try {
@@ -176,7 +178,7 @@ export async function POST(req: Request) {
         }
       }
 
-      // Update User Game Profile if needed
+      // Update User Game Profile if needed & mark referral enrollment (public only)
       if (currentUser && reg.tournament) {
         try {
           const tourDoc = await Tournament.findById(reg.tournament);
@@ -184,6 +186,7 @@ export async function POST(req: Request) {
             const userDoc = await User.findById(currentUser.userId);
             const hasProfile = userDoc?.gameProfiles?.some((gp: any) => gp.game === tourDoc.game);
             if (userDoc && !hasProfile) {
+              await assertUniqueGameProfile(currentUser.userId, tourDoc.game, gameId.trim());
               userDoc.gameProfiles.push({
                 game: tourDoc.game as "bgmi" | "freefire",
                 gameId: gameId.trim(),
@@ -193,6 +196,11 @@ export async function POST(req: Request) {
               await userDoc.save();
             }
           }
+          await markReferralEnrolled({
+            userId: currentUser.userId,
+            tournamentId: reg.tournament.toString(),
+            visibility: tourDoc?.visibility,
+          });
         } catch (profErr) {
           console.warn("Profile update error on token join:", profErr);
         }

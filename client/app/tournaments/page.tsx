@@ -24,7 +24,14 @@ export type GameFilter = "all" | "bgmi" | "freefire";
 export type DateFilter = "all" | "today" | "tomorrow" | "upcoming";
 export type StatusFilter = "all" | "registration_open" | "live" | "completed";
 export type TimeFilter = "all" | "morning" | "afternoon" | "evening" | "night";
-export type FeeFilter = "all" | "free" | "paid";
+export type GateFilter =
+  | "all"
+  | "series_matches"
+  | "open"
+  | "skill_gated"
+  | "pass_required"
+  | "mega"
+  | "league";
 export type ContestTypeFilter = "all" | "daily" | "weekend_mega" | "mega_prize" | "live_stream";
 
 interface TournamentApiItem {
@@ -33,15 +40,31 @@ interface TournamentApiItem {
   title: string;
   slug: string;
   game: "bgmi" | "freefire";
-  format: "solo" | "duo" | "squad";
+  matchType?: "battle_royale" | "tdm_1v1" | "tdm_4v4";
+  format: "1v1" | "solo" | "duo" | "squad";
   organizer?: { orgName?: string };
   bannerUrl?: string;
   streamUrl?: string;
   youtubeStreamUrl?: string;
   entryFee: number;
   prizePool: number;
+  passCost?: number;
+  allowPassBypass?: boolean;
+  bypassPassCost?: number;
+  eligibility?: { minMatchesLast7Days: number; minAvgKillsLast7Days: number };
+  isMegaMatch?: boolean;
+  seriesRequiredMatches?: number;
+  isLeagueTournament?: boolean;
+  leagueConfig?: {
+    lobbySize: number;
+    groupsCount: number;
+    advancingSlots: number;
+    eliminationRule: string;
+    fixturesGenerated: boolean;
+  };
   maxSlots: number;
   registeredSlots: number;
+  registrationEnd?: string;
   tournamentDate: string;
   status: "registration_open" | "live" | "completed";
   rules: string;
@@ -105,7 +128,7 @@ export default function TournamentsPage() {
   const [selectedDate, setSelectedDate] = useState<DateFilter>("all");
   const [selectedStatus, setSelectedStatus] = useState<StatusFilter>("all");
   const [selectedTime, setSelectedTime] = useState<TimeFilter>("all");
-  const [selectedFee, setSelectedFee] = useState<FeeFilter>("all");
+  const [selectedGate, setSelectedGate] = useState<GateFilter>("all");
   const [selectedType, setSelectedType] = useState<ContestTypeFilter>("all");
   const [search, setSearch] = useState("");
   const [showFilters, setShowFilters] = useState<boolean>(false);
@@ -120,15 +143,31 @@ export default function TournamentsPage() {
             title: t.title,
             slug: t.slug,
             game: t.game,
+            matchType: t.matchType || "battle_royale",
             format: t.format,
             organizerName: t.organizer?.orgName || "Nova Esports Hub",
             organizerVerified: true,
             bannerUrl: t.bannerUrl || "https://images.unsplash.com/photo-1542751371-adc38448a05e?w=800",
-            entryFee: t.entryFee,
+            entryFee: 0,
             prizePool: t.prizePool,
+            passCost: t.passCost || 0,
+            allowPassBypass: t.allowPassBypass,
+            bypassPassCost: t.bypassPassCost || 5,
+            eligibility: t.eligibility,
+            isMegaMatch: Boolean(t.isMegaMatch),
+            seriesRequiredMatches: t.seriesRequiredMatches || 7,
+            isLeagueTournament: Boolean(t.isLeagueTournament),
+            leagueConfig: t.leagueConfig,
             maxSlots: t.maxSlots,
             registeredSlots: t.registeredSlots,
-            registrationEnd: "Today, 6:00 PM",
+            registrationEnd: t.registrationEnd
+              ? new Date(t.registrationEnd).toLocaleDateString("en-IN", {
+                  month: "short",
+                  day: "numeric",
+                  hour: "2-digit",
+                  minute: "2-digit",
+                })
+              : "10 Min Before Match",
             tournamentDate: new Date(t.tournamentDate).toLocaleDateString("en-IN", {
               month: "short",
               day: "numeric",
@@ -173,10 +212,22 @@ export default function TournamentsPage() {
         return false;
       }
 
-      // 3. Entry Fee
-      if (selectedFee !== "all") {
-        if (selectedFee === "free" && t.entryFee !== 0) return false;
-        if (selectedFee === "paid" && t.entryFee === 0) return false;
+      // 3. Eligibility / Pass Mode
+      if (selectedGate !== "all") {
+        const hasStatReq =
+          (t.eligibility?.minMatchesLast7Days || 0) > 0 ||
+          (t.eligibility?.minAvgKillsLast7Days || 0) > 0;
+        const passCost = t.passCost || 0;
+        if (selectedGate === "open" && (hasStatReq || passCost > 0)) return false;
+        if (
+          selectedGate === "series_matches" &&
+          (t.isMegaMatch || t.isLeagueTournament || t.matchType === "tdm_1v1")
+        )
+          return false;
+        if (selectedGate === "skill_gated" && !hasStatReq) return false;
+        if (selectedGate === "pass_required" && passCost <= 0 && t.matchType !== "tdm_1v1") return false;
+        if (selectedGate === "mega" && !t.isMegaMatch) return false;
+        if (selectedGate === "league" && !t.isLeagueTournament) return false;
       }
 
       // 4. Date Category
@@ -213,7 +264,7 @@ export default function TournamentsPage() {
     tournaments,
     selectedGame,
     selectedStatus,
-    selectedFee,
+    selectedGate,
     selectedDate,
     selectedTime,
     selectedType,
@@ -221,7 +272,7 @@ export default function TournamentsPage() {
   ]);
 
   const activeSecondaryFilterCount =
-    (selectedFee !== "all" ? 1 : 0) +
+    (selectedGate !== "all" ? 1 : 0) +
     (selectedDate !== "all" ? 1 : 0) +
     (selectedStatus !== "all" ? 1 : 0) +
     (selectedTime !== "all" ? 1 : 0) +
@@ -233,7 +284,7 @@ export default function TournamentsPage() {
 
   const handleReset = () => {
     setSelectedGame("all");
-    setSelectedFee("all");
+    setSelectedGate("all");
     setSelectedDate("all");
     setSelectedStatus("all");
     setSelectedTime("all");
@@ -351,6 +402,81 @@ export default function TournamentsPage() {
         </div>
       </div>
 
+      {/* Quick Purpose Strip: Series Matches (Collect Kills & Matches) vs Mega Matches (Real Prize Pool) */}
+      <div className="rounded-2xl border border-slate-200 bg-gradient-to-r from-cyan-50/70 via-white to-amber-50/70 p-3.5 shadow-xs space-y-2.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setSelectedGate("all")}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all cursor-pointer ${
+              selectedGate === "all"
+                ? "bg-slate-900 text-white border-slate-900 shadow-2xs"
+                : "bg-white text-slate-700 border-slate-200 hover:border-slate-300"
+            }`}
+          >
+            All Events
+          </button>
+          <button
+            type="button"
+            onClick={() => setSelectedGate("series_matches")}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all cursor-pointer ${
+              selectedGate === "series_matches"
+                ? "bg-cyan-600 text-white border-cyan-600 shadow-2xs"
+                : "bg-cyan-50 text-cyan-900 border-cyan-200 hover:bg-cyan-100"
+            }`}
+          >
+            ⚡ Series Matches (Collect Kills &amp; Matches)
+          </button>
+          <button
+            type="button"
+            onClick={() => setSelectedGate("open")}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all cursor-pointer ${
+              selectedGate === "open"
+                ? "bg-emerald-600 text-white border-emerald-600 shadow-2xs"
+                : "bg-emerald-50 text-emerald-900 border-emerald-200 hover:bg-emerald-100"
+            }`}
+          >
+            ✓ Open Entry (0 Kills/Matches Needed)
+          </button>
+          <button
+            type="button"
+            onClick={() => setSelectedGate("mega")}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all cursor-pointer ${
+              selectedGate === "mega"
+                ? "bg-amber-500 text-white border-amber-500 shadow-2xs"
+                : "bg-amber-50 text-amber-900 border-amber-200 hover:bg-amber-100"
+            }`}
+          >
+            🏆 Mega Matches (Real Prize Pool)
+          </button>
+          <button
+            type="button"
+            onClick={() => setSelectedGate("league")}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all cursor-pointer ${
+              selectedGate === "league"
+                ? "bg-indigo-600 text-white border-indigo-600 shadow-2xs"
+                : "bg-indigo-50 text-indigo-900 border-indigo-200 hover:bg-indigo-100"
+            }`}
+          >
+            🏟️ League Tournaments
+          </button>
+          <button
+            type="button"
+            onClick={() => setSelectedGate("pass_required")}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all cursor-pointer ${
+              selectedGate === "pass_required"
+                ? "bg-purple-600 text-white border-purple-600 shadow-2xs"
+                : "bg-white text-slate-700 border-slate-200 hover:border-slate-300"
+            }`}
+          >
+            ⚔️ 1v1 TDM (5 Passes)
+          </button>
+        </div>
+        <p className="text-[11px] text-slate-600 leading-relaxed">
+          <strong className="text-cyan-800">How to qualify:</strong> Play <strong className="text-slate-900">⚡ Series Matches</strong> (start with <strong className="text-emerald-700">Open Entry</strong> if you have 0 stats) to collect verified <strong>7-day kills &amp; matches</strong> and count <strong>+1</strong> with your Key Code, then compete in <strong className="text-amber-700">🏆 Mega Matches</strong> for the real grand prize pool. (<strong className="text-indigo-700">🏟️ League Tournaments</strong> run standalone group/elimination brackets and do not collect Mega Match kills or key credit.)
+        </p>
+      </div>
+
       {/* Collapsible Secondary Filter Drawer - Only visible when toggled */}
       {showFilters && (
         <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-4 transition-all">
@@ -408,20 +534,24 @@ export default function TournamentsPage() {
               </select>
             </div>
 
-            {/* 2. Entry Fee Filter */}
+            {/* 2. Match Mode & Eligibility Gate Filter */}
             <div className="relative">
               <label className="block text-[10px] font-mono uppercase tracking-wider text-slate-500 font-semibold mb-1 flex items-center gap-1">
                 <Trophy className="h-3 w-3 text-slate-400" />
-                <span>Entry Fee</span>
+                <span>Entry &amp; Gate Mode</span>
               </label>
               <select
-                value={selectedFee}
-                onChange={(e) => setSelectedFee(e.target.value as FeeFilter)}
+                value={selectedGate}
+                onChange={(e) => setSelectedGate(e.target.value as GateFilter)}
                 className="w-full rounded-lg border border-slate-200 bg-slate-50/80 px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:outline-none focus:border-emerald-500 focus:bg-white transition-all cursor-pointer"
               >
-                <option value="all">All Entry Fees</option>
-                <option value="free">Free Entry (₹0)</option>
-                <option value="paid">Cash Prize Pools</option>
+                <option value="all">All Free Matches (₹0)</option>
+                <option value="series_matches">⚡ Series Matches (Collect Kills &amp; Key)</option>
+                <option value="open">Open Entry (No 7d Limit)</option>
+                <option value="skill_gated">7-Day Skill Gated</option>
+                <option value="pass_required">1v1 TDM / 5 Passes</option>
+                <option value="mega">🏆 Mega Match (Real Prize Pool)</option>
+                <option value="league">🏟️ League Tournament</option>
               </select>
             </div>
 
@@ -498,10 +628,10 @@ export default function TournamentsPage() {
               </span>
             )}
 
-            {selectedFee !== "all" && (
+            {selectedGate !== "all" && (
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 text-[11px] font-semibold capitalize">
-                Fee: {selectedFee === "free" ? "Free Entry" : "Cash Prize"}
-                <button type="button" onClick={() => setSelectedFee("all")} className="hover:text-emerald-950">
+                Mode: {selectedGate.replace("_", " ")}
+                <button type="button" onClick={() => setSelectedGate("all")} className="hover:text-emerald-950">
                   <X className="h-2.5 w-2.5" />
                 </button>
               </span>

@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, Suspense } from "react";
 import dynamic from "next/dynamic";
+import { useSearchParams } from "next/navigation";
 import { 
   Trophy, 
   Search, 
@@ -14,9 +15,12 @@ import {
   Filter, 
   Clock, 
   Users,
-  Sparkles
+  Sparkles,
+  Table,
+  ChevronRight
 } from "lucide-react";
 import LeaderboardSkeleton from "@/components/skeletons/LeaderboardSkeleton";
+import TournamentPointTable from "@/components/TournamentPointTable";
 import { MockLeaderboardTeam } from "@/lib/mockData";
 import { useToast } from "@/lib/context/ToastContext";
 import type { MvpPlayer } from "@/components/MvpPodium";
@@ -32,17 +36,55 @@ const MvpPodium = dynamic(() => import("@/components/MvpPodium"), {
   ssr: false,
 });
 
+interface LeaderboardTournamentItem {
+  id: string;
+  title: string;
+  game: string;
+  status?: string;
+  format?: string;
+  matchType?: string;
+  tournamentDate?: string | null;
+  maxSlots?: number;
+  registeredSlots?: number;
+  prizePool?: number;
+  isMegaMatch?: boolean;
+  isLeagueTournament?: boolean;
+}
+
 export default function LeaderboardsPage() {
+  return (
+    <Suspense fallback={<LeaderboardSkeleton />}>
+      <LeaderboardsContent />
+    </Suspense>
+  );
+}
+
+function LeaderboardsContent() {
   const toast = useToast();
-  const [activeTab, setActiveTab] = useState<"squads" | "mvp">("squads");
+  const searchParams = useSearchParams();
+  const initialTabParam = searchParams.get("tab");
+  const initialTournamentParam = searchParams.get("tournamentId") || "";
+
+  const [activeTab, setActiveTab] = useState<"squads" | "mvp" | "point_table">(
+    initialTabParam === "point-table"
+      ? "point_table"
+      : initialTabParam === "mvp"
+        ? "mvp"
+        : "squads"
+  );
 
   // Squad Standings State
   const [selectedTournament, setSelectedTournament] = useState<string>("all");
-  const [tournamentsList, setTournamentsList] = useState<Array<{ id: string; title: string; game: string }>>([]);
+  const [tournamentsList, setTournamentsList] = useState<LeaderboardTournamentItem[]>([]);
   const [selectedGame, setSelectedGame] = useState<"all" | "bgmi" | "freefire">("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [teams, setTeams] = useState<MockLeaderboardTeam[]>([]);
   const [loadingTeams, setLoadingTeams] = useState(true);
+
+  // Point Table Tab State
+  const [selectedPointTableId, setSelectedPointTableId] = useState<string>(initialTournamentParam);
+  const [ptSearchQuery, setPtSearchQuery] = useState("");
+  const [ptGameFilter, setPtGameFilter] = useState<"all" | "bgmi" | "freefire">("all");
 
   // MVP Top Fraggers State
   const [mvpTimeframe, setMvpTimeframe] = useState<"daily" | "monthly" | "global">("daily");
@@ -52,13 +94,28 @@ export default function LeaderboardsPage() {
   const [mvpRankings, setMvpRankings] = useState<MvpPlayer[]>([]);
   const [loadingMvp, setLoadingMvp] = useState(false);
 
-  // Fetch Tournaments List for Dropdown
+  // Sync URL query params if user navigates here from a tournament page
+  useEffect(() => {
+    const tab = searchParams.get("tab");
+    const tid = searchParams.get("tournamentId");
+    if (tab === "point-table") {
+      setActiveTab("point_table");
+    } else if (tab === "mvp") {
+      setActiveTab("mvp");
+    }
+    if (tid) {
+      setSelectedPointTableId(tid);
+    }
+  }, [searchParams]);
+
+  // Fetch All Public Tournaments List
   useEffect(() => {
     fetch("/api/leaderboards/tournaments")
       .then((res) => res.json())
       .then((res) => {
         if (res.success && res.data) {
           setTournamentsList(res.data);
+          setSelectedPointTableId((prev) => prev || res.data[0]?.id || "");
         }
       })
       .catch(() => {});
@@ -174,6 +231,20 @@ export default function LeaderboardsPage() {
             <span>Top Fraggers / MVP</span>
             <span className="px-1.5 py-0.2 rounded-full bg-rose-100 text-rose-700 text-[10px] font-mono">
               Live
+            </span>
+          </button>
+          <button
+            onClick={() => setActiveTab("point_table")}
+            className={`flex items-center gap-2 px-5 py-2 rounded-lg transition-all cursor-pointer ${
+              activeTab === "point_table"
+                ? "bg-white text-slate-900 shadow-sm border border-slate-200"
+                : "text-slate-600 hover:text-slate-900"
+            }`}
+          >
+            <Table className="h-3.5 w-3.5 text-indigo-600" />
+            <span>Point Table</span>
+            <span className="px-1.5 py-0.2 rounded-full bg-indigo-100 text-indigo-700 text-[10px] font-mono">
+              {tournamentsList.length}
             </span>
           </button>
         </div>
@@ -559,6 +630,155 @@ export default function LeaderboardsPage() {
       )}
     </div>
   )}
+
+      {/* ================= POINT TABLE TAB ================= */}
+      {activeTab === "point_table" && (() => {
+        const filteredPointTableTournaments = tournamentsList.filter((t) => {
+          const matchesGame = ptGameFilter === "all" || t.game === ptGameFilter;
+          const matchesSearch =
+            !ptSearchQuery.trim() ||
+            t.title.toLowerCase().includes(ptSearchQuery.trim().toLowerCase());
+          return matchesGame && matchesSearch;
+        });
+
+        const activePtTournamentId =
+          selectedPointTableId || filteredPointTableTournaments[0]?.id || "";
+
+        return (
+          <div className="space-y-6">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+              {/* All Tournaments Directory */}
+              <div className="lg:col-span-4 rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden">
+                <div className="p-4 border-b border-slate-100 bg-slate-50/70 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-xs font-bold font-mono uppercase tracking-wider text-slate-900 flex items-center gap-2">
+                      <Trophy className="h-3.5 w-3.5 text-indigo-600" />
+                      <span>All Tournaments ({filteredPointTableTournaments.length})</span>
+                    </h2>
+                  </div>
+
+                  {/* Search Tournaments */}
+                  <div className="relative">
+                    <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
+                    <input
+                      type="text"
+                      placeholder="Filter tournaments..."
+                      value={ptSearchQuery}
+                      onChange={(e) => setPtSearchQuery(e.target.value)}
+                      className="w-full pl-9 pr-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-indigo-600 shadow-2xs"
+                    />
+                  </div>
+
+                  {/* Game Filter */}
+                  <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-100 border border-slate-200">
+                    {(["all", "bgmi", "freefire"] as const).map((g) => (
+                      <button
+                        key={g}
+                        type="button"
+                        onClick={() => setPtGameFilter(g)}
+                        className={`flex-1 py-1 rounded text-[11px] font-semibold transition-all cursor-pointer ${
+                          ptGameFilter === g
+                            ? "bg-white text-slate-900 shadow-2xs"
+                            : "text-slate-600 hover:text-slate-900"
+                        }`}
+                      >
+                        {g === "all" ? "All" : g === "bgmi" ? "BGMI" : "Free Fire"}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Scrollable Tournament List */}
+                <div className="max-h-[560px] overflow-y-auto divide-y divide-slate-100">
+                  {filteredPointTableTournaments.length === 0 ? (
+                    <div className="p-8 text-center text-xs text-slate-500">
+                      No matching tournaments found.
+                    </div>
+                  ) : (
+                    filteredPointTableTournaments.map((t) => {
+                      const isSelected = t.id === activePtTournamentId;
+                      return (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() => setSelectedPointTableId(t.id)}
+                          className={`w-full text-left p-3.5 transition-colors flex items-start justify-between gap-2 cursor-pointer ${
+                            isSelected
+                              ? "bg-indigo-50/80 border-l-4 border-l-indigo-600"
+                              : "hover:bg-slate-50"
+                          }`}
+                        >
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-[10px] font-mono font-bold uppercase px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
+                                {t.game === "bgmi" ? "BGMI" : "Free Fire"}
+                              </span>
+                              {t.format && (
+                                <span className="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-white text-slate-600 border border-slate-200">
+                                  {t.format}
+                                </span>
+                              )}
+                              {t.isLeagueTournament && (
+                                <span className="text-[9px] font-mono font-bold uppercase px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-700 border border-indigo-200">
+                                  League
+                                </span>
+                              )}
+                              {t.isMegaMatch && (
+                                <span className="text-[9px] font-mono font-bold uppercase px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-200">
+                                  Series
+                                </span>
+                              )}
+                            </div>
+                            <p
+                              className={`text-xs font-bold truncate ${
+                                isSelected ? "text-indigo-950" : "text-slate-900"
+                              }`}
+                            >
+                              {t.title}
+                            </p>
+                            <div className="flex items-center gap-2 text-[10px] font-mono text-slate-500">
+                              <span>
+                                {t.registeredSlots ?? 0}/{t.maxSlots ?? 0} Teams
+                              </span>
+                              {t.status && (
+                                <span className="capitalize">
+                                  · {t.status.replace(/_/g, " ")}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          <ChevronRight
+                            className={`h-4 w-4 shrink-0 mt-1 ${
+                              isSelected ? "text-indigo-600" : "text-slate-300"
+                            }`}
+                          />
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+
+              {/* Selected Tournament Point Table */}
+              <div className="lg:col-span-8">
+                {activePtTournamentId ? (
+                  <TournamentPointTable
+                    tournamentId={activePtTournamentId}
+                    showTournamentLink
+                  />
+                ) : (
+                  <div className="rounded-xl border border-slate-200 bg-white p-12 text-center shadow-sm">
+                    <Table className="h-8 w-8 text-slate-300 mx-auto mb-2" />
+                    <p className="text-sm font-semibold text-slate-700">
+                      Select a tournament to view its Point Table
+                    </p>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

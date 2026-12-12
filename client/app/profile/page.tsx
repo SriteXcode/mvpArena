@@ -37,6 +37,19 @@ interface UserProfileData {
   whatsappAlertsEnabled?: boolean;
   gameProfiles: Array<{ game: string; gameId: string; inGameName: string; verified?: boolean }>;
   walletBalance: number;
+  passBalance: number;
+  totalPassesEarned: number;
+  referralCode: string;
+  referralRewardStatus?: string;
+  referralExpiresAt?: string | null;
+  last7DaysStats?: {
+    matchesLast7Days: number;
+    totalKillsLast7Days: number;
+    avgKillsLast7Days: number;
+  };
+  referrals?: Array<any>;
+  passTransactions?: Array<any>;
+  megaEnrollments?: Array<any>;
   avatarUrl: string;
   role: string;
   stats: {
@@ -62,6 +75,13 @@ export default function ProfilePage() {
     whatsappAlertsEnabled: true,
     gameProfiles: [],
     walletBalance: 0,
+    passBalance: 0,
+    totalPassesEarned: 0,
+    referralCode: "",
+    last7DaysStats: { matchesLast7Days: 0, totalKillsLast7Days: 0, avgKillsLast7Days: 0 },
+    referrals: [],
+    passTransactions: [],
+    megaEnrollments: [],
     avatarUrl: authUser?.avatarUrl || "/avatar.png",
     role: authUser?.role || "player",
     stats: {
@@ -102,6 +122,15 @@ export default function ProfilePage() {
             whatsappAlertsEnabled: res.data.whatsappAlertsEnabled ?? true,
             gameProfiles: res.data.gameProfiles || [],
             walletBalance: res.data.walletBalance || 0,
+            passBalance: res.data.passBalance || 0,
+            totalPassesEarned: res.data.totalPassesEarned || 0,
+            referralCode: res.data.referralCode || "",
+            referralRewardStatus: res.data.referralRewardStatus || "none",
+            referralExpiresAt: res.data.referralExpiresAt || null,
+            last7DaysStats: res.data.last7DaysStats || { matchesLast7Days: 0, totalKillsLast7Days: 0, avgKillsLast7Days: 0 },
+            referrals: res.data.referrals || [],
+            passTransactions: res.data.passTransactions || [],
+            megaEnrollments: res.data.megaEnrollments || [],
             avatarUrl: res.data.avatarUrl || authUser?.avatarUrl || "/avatar.png",
             role: res.data.role || "player",
             stats: res.data.stats || {
@@ -460,6 +489,181 @@ export default function ProfilePage() {
         </div>
       </div>
 
+      {/* Arena Passes, Referrals, 7-Day Eligibility & Mega Series Keys */}
+      <div id="passes" className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        {/* Arena Passes & Referral Hub */}
+        <div className="rounded-2xl border border-amber-200 bg-white p-5 shadow-xs space-y-4">
+          <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+            <div>
+              <h4 className="text-xs font-bold text-slate-900 uppercase font-mono tracking-wider">
+                🎫 Arena Passes &amp; Referral Hub
+              </h4>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                Earn +1 Pass when a referred friend verifies WhatsApp, joins within 24h &amp; completes their 1st match.
+              </p>
+            </div>
+            <div className="px-3 py-1 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 font-mono font-extrabold text-sm">
+              {user.passBalance} Passes
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="flex justify-between text-[11px] font-mono text-slate-600">
+              <span>1v1 TDM / High-Priority Unlock Progress</span>
+              <span>{Math.min(user.passBalance, 5)} / 5 Passes</span>
+            </div>
+            <div className="h-2 w-full rounded-full bg-slate-100 overflow-hidden border border-slate-200">
+              <div
+                className="h-full bg-amber-500 transition-all"
+                style={{ width: `${Math.min(100, (user.passBalance / 5) * 100)}%` }}
+              />
+            </div>
+          </div>
+
+          <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200 flex items-center justify-between gap-2">
+            <div>
+              <span className="text-[10px] font-mono uppercase text-emerald-700 font-bold block">
+                Your Referral Code
+              </span>
+              <span className="text-base font-extrabold font-mono text-slate-900 tracking-wider">
+                {user.referralCode || "Generating..."}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowShareModal(true)}
+              className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer"
+            >
+              Share Referral Link
+            </button>
+          </div>
+
+          <div className="grid grid-cols-3 gap-2 text-center">
+            <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+              <span className="text-[10px] font-mono text-slate-500 block">7d Matches</span>
+              <strong className="font-mono text-sm text-slate-900">
+                {user.last7DaysStats?.matchesLast7Days ?? 0}
+              </strong>
+            </div>
+            <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+              <span className="text-[10px] font-mono text-slate-500 block">7d Avg Kills</span>
+              <strong className="font-mono text-sm text-rose-700">
+                {user.last7DaysStats?.avgKillsLast7Days ?? 0}
+              </strong>
+            </div>
+            <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+              <span className="text-[10px] font-mono text-slate-500 block">Passes Earned</span>
+              <strong className="font-mono text-sm text-amber-700">
+                {user.totalPassesEarned}
+              </strong>
+            </div>
+          </div>
+
+          {user.referrals && user.referrals.length > 0 && (
+            <div className="space-y-1.5 pt-2 border-t border-slate-100">
+              <span className="text-[10px] font-mono uppercase text-slate-500 font-bold block">
+                Recent Referrals ({user.referrals.length})
+              </span>
+              <div className="space-y-1.5 max-h-36 overflow-y-auto">
+                {user.referrals.map((r: any) => (
+                  <div
+                    key={r._id}
+                    className="flex items-center justify-between text-xs p-2 rounded-lg bg-slate-50 border border-slate-200"
+                  >
+                    <span className="font-mono font-semibold text-slate-800">@{r.username}</span>
+                    <span
+                      className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded-full ${
+                        r.referralRewardStatus === "rewarded"
+                          ? "bg-emerald-100 text-emerald-800"
+                          : r.referralRewardStatus === "enrolled_pending_verification"
+                          ? "bg-blue-100 text-blue-800"
+                          : r.referralRewardStatus === "expired"
+                          ? "bg-slate-200 text-slate-600"
+                          : "bg-amber-100 text-amber-800"
+                      }`}
+                    >
+                      {r.referralRewardStatus === "rewarded"
+                        ? "+1 Pass Earned"
+                        : r.referralRewardStatus === "enrolled_pending_verification"
+                        ? "Match Pending Result"
+                        : r.referralRewardStatus === "expired"
+                        ? "24h Window Expired"
+                        : "Pending 24h Match"}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Active Mega Match Series Keys & Pass Ledger */}
+        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-4">
+          <div className="border-b border-slate-100 pb-3">
+            <h4 className="text-xs font-bold text-slate-900 uppercase font-mono tracking-wider">
+              🏆 Mega Match Series Keys &amp; Pass History
+            </h4>
+            <p className="text-[11px] text-slate-500 mt-0.5">
+              Attach your Series Key Code before starting matches so organizers count your series progress.
+            </p>
+          </div>
+
+          {user.megaEnrollments && user.megaEnrollments.length > 0 ? (
+            <div className="space-y-2 max-h-44 overflow-y-auto">
+              {user.megaEnrollments.map((me: any) => (
+                <div
+                  key={me._id}
+                  className="p-3 rounded-xl bg-amber-50/60 border border-amber-200 flex items-center justify-between gap-2 text-xs"
+                >
+                  <div className="min-w-0">
+                    <div className="font-bold text-slate-900 truncate">
+                      {me.megaTournament?.title || "Mega Match"}
+                    </div>
+                    <div className="text-[11px] font-mono text-slate-600">
+                      Key: <strong className="text-emerald-800">{me.seriesKeyCode}</strong> •{" "}
+                      {me.seriesMatchesCounted}/{me.megaTournament?.seriesRequiredMatches || 7} Matches •{" "}
+                      {me.seriesKills} Kills
+                    </div>
+                  </div>
+                  <span className="text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded bg-white border border-amber-300 text-amber-900 shrink-0">
+                    {me.assignedGroup || me.status}
+                  </span>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-500">
+              No Mega Match Series enrollments yet. Open any Mega Match and click Interested to get your Series Key Code.
+            </div>
+          )}
+
+          {user.passTransactions && user.passTransactions.length > 0 && (
+            <div className="space-y-1.5 pt-2 border-t border-slate-100">
+              <span className="text-[10px] font-mono uppercase text-slate-500 font-bold block">
+                Recent Pass Transactions
+              </span>
+              <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                {user.passTransactions.map((tx: any) => (
+                  <div
+                    key={tx._id}
+                    className="flex items-center justify-between text-[11px] p-2 rounded-lg bg-slate-50 border border-slate-200 gap-2"
+                  >
+                    <span className="text-slate-700 truncate">{tx.description}</span>
+                    <span
+                      className={`font-mono font-bold shrink-0 ${
+                        tx.amount >= 0 ? "text-emerald-700" : "text-rose-700"
+                      }`}
+                    >
+                      {tx.amount >= 0 ? `+${tx.amount}` : tx.amount}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
       {/* Achievements & Milestone Rewards Section */}
       <div id="achievements" className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-6 shadow-xs space-y-5 overflow-hidden">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
@@ -619,6 +823,7 @@ export default function ProfilePage() {
       <ShareInviteModal
         isOpen={showShareModal}
         onClose={() => setShowShareModal(false)}
+        referralCode={user.referralCode}
       />
     </div>
   );
