@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "seed": "node scripts/seed.mjs"
+    "seed": "node scripts/seed.mjs",
+    "simulate:50": "node scripts/simulate_50_users.mjs"
   },
   "dependencies": {
     "@types/nodemailer": "^8.0.2",

@@ -46,6 +46,7 @@ export default function NewTournamentWizardPage() {
   const [isMegaMatch, setIsMegaMatch] = useState(false);
   const [seriesRequiredMatches, setSeriesRequiredMatches] = useState(7);
   const [isLeagueTournament, setIsLeagueTournament] = useState(false);
+  const [leagueMode, setLeagueMode] = useState<"1v1_elimination" | "battle_royale_points">("battle_royale_points");
   const [leagueLobbySize, setLeagueLobbySize] = useState(25);
   const [leagueGroupsCount, setLeagueGroupsCount] = useState(0);
   const [leagueAdvancingSlots, setLeagueAdvancingSlots] = useState(25);
@@ -163,6 +164,7 @@ export default function NewTournamentWizardPage() {
           isMegaMatch,
           seriesRequiredMatches,
           isLeagueTournament,
+          leagueMode,
           leagueLobbySize,
           leagueGroupsCount,
           leagueAdvancingSlots,
@@ -402,19 +404,71 @@ export default function NewTournamentWizardPage() {
                   )}
 
                   {isLeagueTournament && (
-                    <div className="p-3.5 rounded-lg bg-indigo-50/60 border border-indigo-200 space-y-2.5 text-xs">
+                    <div className="p-3.5 rounded-lg bg-indigo-50/60 border border-indigo-200 space-y-3 text-xs">
+                      <div>
+                        <label className="block text-[10px] font-mono uppercase text-indigo-900 font-bold mb-1.5">
+                          League Elimination Style *
+                        </label>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setLeagueMode("battle_royale_points");
+                              setMatchType("battle_royale");
+                              if (format === "1v1") setFormat("squad");
+                              setPassCost(0);
+                              const defAdv = game === "freefire" ? 12 : 25;
+                              setLeagueLobbySize(defAdv);
+                              setLeagueAdvancingSlots(defAdv);
+                            }}
+                            className={`p-2.5 rounded-lg border text-left transition-all cursor-pointer ${
+                              leagueMode === "battle_royale_points"
+                                ? "border-indigo-600 bg-white text-indigo-950 shadow-2xs"
+                                : "border-indigo-200 bg-indigo-50/40 text-slate-600"
+                            }`}
+                          >
+                            <div className="font-bold text-xs">🎯 Battle Royale Point-Table</div>
+                            <div className="text-[10px] text-slate-500 mt-0.5">
+                              Groups play BR submatches; Point Table picks Top 25 teams for Final Match Day.
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setLeagueMode("1v1_elimination");
+                              setMatchType("tdm_1v1");
+                              setFormat("1v1");
+                              setPassCost(0);
+                              setLeagueLobbySize(2);
+                              setLeagueAdvancingSlots(1);
+                            }}
+                            className={`p-2.5 rounded-lg border text-left transition-all cursor-pointer ${
+                              leagueMode === "1v1_elimination"
+                                ? "border-indigo-600 bg-white text-indigo-950 shadow-2xs"
+                                : "border-indigo-200 bg-indigo-50/40 text-slate-600"
+                            }`}
+                          >
+                            <div className="font-bold text-xs">⚔️ 1v1 Elimination League</div>
+                            <div className="text-[10px] text-slate-500 mt-0.5">
+                              1v1 head-to-head knockout submatches round-by-round until 1 Champion wins.
+                            </div>
+                          </button>
+                        </div>
+                      </div>
+
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                         <div>
                           <label className="block text-[10px] font-mono uppercase text-indigo-900 font-bold mb-1">
-                            Lobby Size / Match
+                            Lobby Size / Submatch
                           </label>
                           <input
                             type="number"
                             min="2"
                             max="100"
-                            value={leagueLobbySize}
+                            disabled={leagueMode === "1v1_elimination"}
+                            value={leagueMode === "1v1_elimination" ? 2 : leagueLobbySize}
                             onChange={(e) => setLeagueLobbySize(Number(e.target.value))}
-                            className="w-full rounded border border-indigo-300 bg-white px-2.5 py-1.5 text-xs font-mono font-bold"
+                            className="w-full rounded border border-indigo-300 bg-white px-2.5 py-1.5 text-xs font-mono font-bold disabled:bg-slate-100"
                           />
                         </div>
                         <div>
@@ -425,14 +479,15 @@ export default function NewTournamentWizardPage() {
                             type="number"
                             min="0"
                             max="32"
-                            value={leagueGroupsCount}
+                            disabled={leagueMode === "1v1_elimination"}
+                            value={leagueMode === "1v1_elimination" ? 0 : leagueGroupsCount}
                             onChange={(e) => setLeagueGroupsCount(Number(e.target.value))}
-                            className="w-full rounded border border-indigo-300 bg-white px-2.5 py-1.5 text-xs font-mono font-bold"
+                            className="w-full rounded border border-indigo-300 bg-white px-2.5 py-1.5 text-xs font-mono font-bold disabled:bg-slate-100"
                           />
                         </div>
                         <div>
                           <label className="block text-[10px] font-mono uppercase text-indigo-900 font-bold mb-1">
-                            Advancing Finalists
+                            {leagueMode === "1v1_elimination" ? "Final Winners" : "Top N for Final (Point Table)"}
                           </label>
                           <input
                             type="number"

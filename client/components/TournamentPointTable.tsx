@@ -47,6 +47,7 @@ export interface PointTableTournamentMeta {
   isMegaMatch: boolean;
   isLeagueTournament: boolean;
   leagueConfig: {
+    leagueMode?: "1v1_elimination" | "battle_royale_points";
     lobbySize?: number;
     groupsCount?: number;
     advancingSlots?: number;
@@ -229,6 +230,13 @@ export default function TournamentPointTable({
               <Trophy className="h-3 w-3 text-amber-600" />
               <span>{summary.totalMatchesRecorded} Matches Verified</span>
             </span>
+            {tournament?.isLeagueTournament &&
+              tournament.leagueConfig?.leagueMode !== "1v1_elimination" &&
+              advancingThreshold > 0 && (
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-800 font-bold">
+                  🎯 Top {advancingThreshold} Qualify for Final
+                </span>
+              )}
           </div>
 
           {groups.length > 0 && (
@@ -304,8 +312,12 @@ export default function TournamentPointTable({
             </thead>
             <tbody className="divide-y divide-slate-100 text-xs">
               {filteredRows.map((row) => {
+                const isPointTableBrLeague =
+                  tournament?.isLeagueTournament &&
+                  tournament.leagueConfig?.leagueMode !== "1v1_elimination";
                 const isAdvancing =
-                  selectedGroup !== "all" &&
+                  isPointTableBrLeague &&
+                  selectedGroup === "all" &&
                   advancingThreshold > 0 &&
                   row.rank <= advancingThreshold;
 

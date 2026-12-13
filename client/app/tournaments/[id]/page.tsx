@@ -533,7 +533,9 @@ export default function TournamentDetailPage() {
             )}
             {tournament.isLeagueTournament && (
               <span className="px-2.5 py-0.5 rounded bg-indigo-600 text-white border border-indigo-500 text-xs font-mono font-extrabold uppercase shadow-sm">
-                🏟️ LEAGUE TOURNAMENT • GROUP + ELIMINATION
+                {tournament.leagueConfig?.leagueMode === "1v1_elimination" || tournament.format === "1v1"
+                  ? "⚔️ LEAGUE TOURNAMENT • 1V1 ELIMINATION"
+                  : `🎯 LEAGUE TOURNAMENT • TOP ${tournament.leagueConfig?.advancingSlots || 25} POINT TABLE`}
               </span>
             )}
           </div>

@@ -24,19 +24,42 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    let filter: Record<string, any> = {
+    const cleanOtp = otp.trim();
+    const devDefaultOtp =
+      process.env.NODE_ENV !== "production"
+        ? process.env.DEV_DEFAULT_WHATSAPP_OTP || "123456"
+        : null;
+    const isDevBypass = Boolean(devDefaultOtp && cleanOtp === devDefaultOtp);
+
+    const filter: Record<string, unknown> = {
       purpose,
       expiresAt: { $gt: new Date() },
     };
 
+    const formattedPhone = whatsappNumber ? formatWhatsAppPhone(whatsappNumber) : "";
     if (email) {
       filter.email = email.toLowerCase().trim();
     } else if (whatsappNumber) {
-      const formatted = formatWhatsAppPhone(whatsappNumber);
-      filter.whatsappNumber = formatted;
+      filter.whatsappNumber = formattedPhone;
     }
 
-    const record = await OtpVerification.findOne(filter).sort({ createdAt: -1 });
+    let record = await OtpVerification.findOne(filter).sort({ createdAt: -1 });
+
+    // In non-production dev/testing, entering the default OTP verifies even if send wasn't triggered first
+    if (!record && isDevBypass && (formattedPhone || email)) {
+      record = await OtpVerification.create({
+        whatsappNumber: formattedPhone || undefined,
+        email: email ? email.toLowerCase().trim() : undefined,
+        otp: cleanOtp,
+        purpose,
+        verified: true,
+        expiresAt: new Date(Date.now() + 10 * 60 * 1000),
+      });
+      return NextResponse.json({
+        success: true,
+        message: "Verification successful (Dev Test OTP)!",
+      });
+    }
 
     if (!record) {
       return NextResponse.json(
@@ -45,7 +68,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if (record.otp !== otp.trim()) {
+    if (record.otp !== cleanOtp && !isDevBypass) {
       return NextResponse.json(
         { success: false, error: "Invalid OTP code. Please double-check and retry." },
         { status: 400 }

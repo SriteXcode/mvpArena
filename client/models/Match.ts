@@ -3,9 +3,13 @@ import mongoose, { Schema, Document, Model } from "mongoose";
 export interface IMatch extends Document {
   tournament: mongoose.Types.ObjectId;
   matchNumber: number;
+  submatchTitle?: string;
+  roundNumber?: number;
   scheduledAt: Date;
   roomId?: string;
   roomPassword?: string;
+  streamUrl?: string;
+  youtubeStreamUrl?: string;
   credentialsReleasedAt?: Date;
   status: "scheduled" | "live" | "completed" | "cancelled";
   stage: "standard" | "play_in_eliminator" | "group_heat" | "grand_final";
@@ -23,9 +27,13 @@ const MatchSchema = new Schema<IMatch>(
   {
     tournament: { type: Schema.Types.ObjectId, ref: "Tournament", required: true, index: true },
     matchNumber: { type: Number, required: true },
+    submatchTitle: { type: String, default: "" },
+    roundNumber: { type: Number, default: 1 },
     scheduledAt: { type: Date, required: true },
     roomId: { type: String, default: "" },
     roomPassword: { type: String, default: "" },
+    streamUrl: { type: String, default: "" },
+    youtubeStreamUrl: { type: String, default: "" },
     credentialsReleasedAt: { type: Date },
     status: {
       type: String,
@@ -48,6 +56,10 @@ const MatchSchema = new Schema<IMatch>(
   },
   { timestamps: true }
 );
+
+if (process.env.NODE_ENV !== "production" && mongoose.models.Match) {
+  delete mongoose.models.Match;
+}
 
 export const Match: Model<IMatch> =
   mongoose.models.Match || mongoose.model<IMatch>("Match", MatchSchema);

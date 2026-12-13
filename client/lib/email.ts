@@ -192,6 +192,35 @@ export function generateEmailHtml(payload: SendEmailPayload): string {
   `;
 }
 
+let cachedSmtpTransporter: ReturnType<typeof nodemailer.createTransport> | null = null;
+let cachedSmtpKey = "";
+
+function getSmtpTransporter(smtpUser: string, smtpPass: string) {
+  const host = process.env.SMTP_HOST || "smtp.gmail.com";
+  const port = Number(process.env.SMTP_PORT) || 587;
+  const secure = process.env.SMTP_SECURE === "true";
+  const key = `${host}:${port}:${secure}:${smtpUser}`;
+  if (!cachedSmtpTransporter || cachedSmtpKey !== key) {
+    cachedSmtpTransporter = nodemailer.createTransport({
+      host,
+      port,
+      secure,
+      pool: true,
+      maxConnections: 5,
+      maxMessages: 100,
+      connectionTimeout: 5000,
+      greetingTimeout: 5000,
+      socketTimeout: 8000,
+      auth: {
+        user: smtpUser,
+        pass: smtpPass.replace(/\s+/g, ""),
+      },
+    });
+    cachedSmtpKey = key;
+  }
+  return cachedSmtpTransporter;
+}
+
 export async function sendEmail(
   payload: SendEmailPayload
 ): Promise<{ success: boolean; messageId?: string; error?: string }> {
@@ -208,15 +237,7 @@ export async function sendEmail(
   const smtpPass = process.env.SMTP_PASS;
   if (smtpUser && smtpPass) {
     try {
-      const transporter = nodemailer.createTransport({
-        host: process.env.SMTP_HOST || "smtp.gmail.com",
-        port: Number(process.env.SMTP_PORT) || 587,
-        secure: process.env.SMTP_SECURE === "true",
-        auth: {
-          user: smtpUser,
-          pass: smtpPass.replace(/\s+/g, ""),
-        },
-      });
+      const transporter = getSmtpTransporter(smtpUser, smtpPass);
 
       const info = await transporter.sendMail({
         from: fromEmail,

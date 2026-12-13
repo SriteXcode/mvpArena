@@ -48,9 +48,9 @@ export async function GET(
 
     const existingMatches = await Match.find({
       tournament: tourney._id,
-      stage: { $in: ["group_heat", "play_in_eliminator", "grand_final"] },
+      stage: { $in: ["group_heat", "play_in_eliminator", "grand_final", "standard"] },
     })
-      .sort({ matchNumber: 1, scheduledAt: 1 })
+      .sort({ roundNumber: 1, matchNumber: 1, scheduledAt: 1 })
       .lean();
 
     return NextResponse.json({

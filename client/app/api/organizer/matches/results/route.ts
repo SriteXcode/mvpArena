@@ -26,7 +26,10 @@ export async function POST(request: Request) {
       notes,
       playerStats,
       gameIdTag,
+      matchDate,
     } = body;
+    const resolvedMatchDate =
+      matchDate && !isNaN(new Date(matchDate).getTime()) ? new Date(matchDate) : new Date();
 
     if (!teamName || placement === undefined) {
       return NextResponse.json(
@@ -93,7 +96,7 @@ export async function POST(request: Request) {
           match: match?._id,
           kills: Number(p.kills) || 0,
           placement: Number(placement),
-          matchDate: new Date(),
+          matchDate: resolvedMatchDate,
         });
       }
       await PlayerStat.insertMany(statsToInsert);
@@ -133,7 +136,7 @@ export async function POST(request: Request) {
         match: match?._id,
         kills: Number(eliminations) || 0,
         placement: Number(placement),
-        matchDate: new Date(),
+        matchDate: resolvedMatchDate,
       });
 
       if (activeTournamentId) {
@@ -159,7 +162,12 @@ export async function POST(request: Request) {
     }
 
     if (activeTournamentId) {
-      await Tournament.findByIdAndUpdate(activeTournamentId, { status: "completed" });
+      if (match?._id) {
+        await Match.findByIdAndUpdate(match._id, { status: "completed" });
+      }
+      if (!tournamentDoc?.isLeagueTournament || match?.stage === "grand_final") {
+        await Tournament.findByIdAndUpdate(activeTournamentId, { status: "completed" });
+      }
       await recalculateTournamentLeaderboard(activeTournamentId.toString());
 
       // Dispatch WhatsApp winning message if team reached podium (#1, #2, #3)

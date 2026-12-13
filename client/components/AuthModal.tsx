@@ -200,7 +200,12 @@ export default function AuthModal() {
       const data = await res.json();
       if (data.success) {
         setRegOtpSent(true);
-        setSuccessMsg("OTP sent to your WhatsApp number!");
+        if (data.devOtp) {
+          setRegOtp(String(data.devOtp));
+          setSuccessMsg(`Dev Test OTP ready: ${data.devOtp}`);
+        } else {
+          setSuccessMsg("OTP sent to your WhatsApp number!");
+        }
       } else {
         setError(data.error || "Failed to dispatch WhatsApp OTP.");
       }
@@ -262,8 +267,13 @@ export default function AuthModal() {
       if (data.success) {
         setForgotOtpSent(true);
         setForgotOtpVerified(false);
-        setForgotOtp("");
-        setSuccessMsg("Password reset OTP sent to your WhatsApp number!");
+        if (data.devOtp) {
+          setForgotOtp(String(data.devOtp));
+          setSuccessMsg(`Dev Test OTP ready: ${data.devOtp}`);
+        } else {
+          setForgotOtp("");
+          setSuccessMsg("Password reset OTP sent to your WhatsApp number!");
+        }
       } else {
         setError(data.error || "No account found with this WhatsApp number.");
       }

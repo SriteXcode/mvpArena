@@ -79,8 +79,23 @@ export async function POST(request: Request) {
       ? body.privateToken || `PVT-${Math.random().toString(36).substring(2, 8).toUpperCase()}`
       : undefined;
 
+    const rawLeagueMode = body.leagueMode ?? body.leagueConfig?.leagueMode;
+    const isLeagueRequested = !isPrivate && Boolean(body.isLeagueTournament);
+    const leagueMode: "1v1_elimination" | "battle_royale_points" =
+      rawLeagueMode === "1v1_elimination"
+        ? "1v1_elimination"
+        : rawLeagueMode === "battle_royale_points"
+        ? "battle_royale_points"
+        : body.matchType === "tdm_1v1" || body.format === "1v1"
+        ? "1v1_elimination"
+        : "battle_royale_points";
+
     const matchType: "battle_royale" | "tdm_1v1" | "tdm_4v4" =
-      body.matchType === "tdm_1v1" || body.matchType === "tdm_4v4"
+      isLeagueRequested && leagueMode === "1v1_elimination"
+        ? "tdm_1v1"
+        : isLeagueRequested && leagueMode === "battle_royale_points"
+        ? "battle_royale"
+        : body.matchType === "tdm_1v1" || body.matchType === "tdm_4v4"
         ? body.matchType
         : "battle_royale";
 
@@ -88,6 +103,8 @@ export async function POST(request: Request) {
       ? body.format || "squad"
       : matchType === "tdm_1v1"
       ? "1v1"
+      : body.format === "1v1"
+      ? "squad"
       : body.format || "squad";
 
     const registrationStart = body.registrationStart
@@ -172,6 +189,8 @@ export async function POST(request: Request) {
     const passCost =
       isPrivate || isSeriesMatch
         ? 0
+        : isLeagueTournament && leagueMode === "1v1_elimination"
+        ? Math.max(0, Number(body.passCost ?? 0))
         : Math.max(
             0,
             Number(body.passCost ?? (matchType === "tdm_1v1" ? 5 : 0))
@@ -191,11 +210,26 @@ export async function POST(request: Request) {
       ? new Date(body.qualifierLockAt)
       : new Date(tournamentDate.getTime() - 24 * 60 * 60 * 1000);
 
-    const defaultLobbySize = matchType === "tdm_1v1" ? 2 : body.game === "freefire" ? 12 : 25;
+    const defaultLobbySize =
+      isLeagueTournament && leagueMode === "1v1_elimination"
+        ? 2
+        : matchType === "tdm_1v1"
+        ? 2
+        : body.game === "freefire"
+        ? 12
+        : 25;
     const defaultMaxSlots = isLeagueTournament ? 100 : matchType === "tdm_1v1" ? 2 : 25;
-    const leagueLobbySize = Math.max(2, Number(body.leagueLobbySize ?? body.leagueConfig?.lobbySize ?? defaultLobbySize));
+    const leagueLobbySize =
+      isLeagueTournament && leagueMode === "1v1_elimination"
+        ? 2
+        : Math.max(2, Number(body.leagueLobbySize ?? body.leagueConfig?.lobbySize ?? defaultLobbySize));
     const leagueGroupsCount = Math.max(0, Number(body.leagueGroupsCount ?? body.leagueConfig?.groupsCount ?? 0));
-    const leagueAdvancingSlots = Math.max(1, Number(body.leagueAdvancingSlots ?? body.leagueConfig?.advancingSlots ?? leagueLobbySize));
+    const defaultAdvancing =
+      leagueMode === "1v1_elimination" ? 1 : body.game === "freefire" ? 12 : 25;
+    const leagueAdvancingSlots = Math.max(
+      1,
+      Number(body.leagueAdvancingSlots ?? body.leagueConfig?.advancingSlots ?? defaultAdvancing)
+    );
     const leagueEliminationRule = String(
       body.leagueEliminationRule ?? body.leagueConfig?.eliminationRule ?? ""
     ).trim();
@@ -258,6 +292,7 @@ export async function POST(request: Request) {
       isLeagueTournament,
       leagueConfig: isLeagueTournament
         ? {
+            leagueMode,
             lobbySize: leagueLobbySize,
             groupsCount: leagueGroupsCount,
             advancingSlots: leagueAdvancingSlots,

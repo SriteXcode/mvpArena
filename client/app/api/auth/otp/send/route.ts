@@ -65,8 +65,17 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // Generate 6-digit cryptographic OTP
-    const otp = Math.floor(100000 + Math.random() * 900000).toString();
+    // In non-production dev/testing, default to predictable 6-digit OTP (override via DEV_DEFAULT_WHATSAPP_OTP)
+    const devDefaultOtp =
+      process.env.NODE_ENV !== "production"
+        ? process.env.DEV_DEFAULT_WHATSAPP_OTP || "123456"
+        : null;
+
+    // Generate 6-digit cryptographic OTP (or dev default in development)
+    const otp =
+      devDefaultOtp && /^\d{6}$/.test(devDefaultOtp)
+        ? devDefaultOtp
+        : Math.floor(100000 + Math.random() * 900000).toString();
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes
 
     // Delete any existing unverified OTP for this phone & purpose
@@ -96,8 +105,11 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({
       success: true,
-      message: `Verification OTP dispatched to WhatsApp (+${formatted}).`,
+      message: devDefaultOtp
+        ? `Verification OTP dispatched to WhatsApp (+${formatted}). Dev Test OTP: ${otp}`
+        : `Verification OTP dispatched to WhatsApp (+${formatted}).`,
       messageId: dispatchResult.messageId,
+      ...(devDefaultOtp ? { devOtp: otp } : {}),
     });
   } catch (error) {
     return NextResponse.json(

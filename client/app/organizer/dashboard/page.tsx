@@ -214,6 +214,7 @@ export default function OrganizerDashboardPage() {
     isMegaMatch: false,
     seriesRequiredMatches: 7,
     isLeagueTournament: false,
+    leagueMode: "battle_royale_points" as "1v1_elimination" | "battle_royale_points",
     leagueLobbySize: 25,
     leagueGroupsCount: 0,
     leagueAdvancingSlots: 25,
@@ -250,6 +251,33 @@ export default function OrganizerDashboardPage() {
   const [leagueRuleOverride, setLeagueRuleOverride] = useState<string>("");
   const [leagueForceEarly, setLeagueForceEarly] = useState<boolean>(false);
   const [leagueLoading, setLeagueLoading] = useState<boolean>(false);
+  const [leagueRegistrations, setLeagueRegistrations] = useState<
+    Array<{ _id: string; teamName: string; squadToken?: string; leagueGroup?: string; leagueStatus?: string }>
+  >([]);
+  const [submatchEdits, setSubmatchEdits] = useState<
+    Record<
+      string,
+      {
+        submatchTitle: string;
+        scheduledAt: string;
+        youtubeStreamUrl: string;
+        status: string;
+        roomId: string;
+        roomPassword: string;
+      }
+    >
+  >({});
+  const [newSubmatch, setNewSubmatch] = useState({
+    submatchTitle: "",
+    groupLabel: "",
+    stage: "group_heat",
+    roundNumber: 1,
+    scheduledAt: toLocalDateTimeInput(36 * 60 * 60 * 1000),
+    youtubeStreamUrl: "",
+    roomId: "",
+    roomPassword: "",
+    participatingRegistrationIds: [] as string[],
+  });
 
   const defaultPrizeRanks = [
     { rank: "1st Place (Champion)", reward: 7500, percentage: 50 },
@@ -586,11 +614,49 @@ export default function OrganizerDashboardPage() {
       if (leagueGroupsOverride > 0) qs.set("groupsCount", String(leagueGroupsOverride));
       if (leagueAdvancingOverride > 0) qs.set("advancingSlots", String(leagueAdvancingOverride));
       if (leagueIntervalMins > 0) qs.set("intervalMinutes", String(leagueIntervalMins));
-      const res = await fetch(`/api/league-tournaments/${leagueId}/fixtures?${qs.toString()}`).then((r) => r.json());
+      const [res, subRes] = await Promise.all([
+        fetch(`/api/league-tournaments/${leagueId}/fixtures?${qs.toString()}`).then((r) => r.json()),
+        fetch(`/api/league-tournaments/${leagueId}/submatches`).then((r) => r.json()).catch(() => null),
+      ]);
+      if (subRes?.success && Array.isArray(subRes.data?.registrations)) {
+        setLeagueRegistrations(subRes.data.registrations);
+      } else {
+        setLeagueRegistrations([]);
+      }
       if (res.success && res.data) {
         setLeaguePreview(res.data);
         if (!leagueRuleOverride && res.data.preview?.eliminationAndWinnerRule) {
           setLeagueRuleOverride(res.data.preview.eliminationAndWinnerRule);
+        }
+        if (Array.isArray(res.data.existingMatches)) {
+          const nextMap: Record<
+            string,
+            {
+              submatchTitle: string;
+              scheduledAt: string;
+              youtubeStreamUrl: string;
+              status: string;
+              roomId: string;
+              roomPassword: string;
+            }
+          > = {};
+          const toLocal = (iso: string) => {
+            const d = new Date(iso);
+            if (isNaN(d.getTime())) return toLocalDateTimeInput(24 * 60 * 60 * 1000);
+            const pad = (n: number) => String(n).padStart(2, "0");
+            return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+          };
+          for (const m of res.data.existingMatches) {
+            nextMap[m._id] = {
+              submatchTitle: m.submatchTitle || m.groupLabel || `Submatch #${m.matchNumber}`,
+              scheduledAt: toLocal(m.scheduledAt),
+              youtubeStreamUrl: m.youtubeStreamUrl || m.streamUrl || "",
+              status: m.status || "scheduled",
+              roomId: m.roomId || "",
+              roomPassword: m.roomPassword || "",
+            };
+          }
+          setSubmatchEdits(nextMap);
         }
       }
     } catch {
@@ -656,6 +722,138 @@ export default function OrganizerDashboardPage() {
       }
     } catch {
       toast.error("Network error finalizing league match.", "Error");
+    }
+  };
+
+  const handleSaveSubmatch = async (matchId: string, notifyCredentials = false) => {
+    if (!selectedLeagueId || !submatchEdits[matchId]) return;
+    const draft = submatchEdits[matchId];
+    setLeagueLoading(true);
+    try {
+      const res = await fetch(`/api/league-tournaments/${selectedLeagueId}/submatches`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          matchId,
+          submatchTitle: draft.submatchTitle,
+          groupLabel: draft.submatchTitle,
+          scheduledAt: draft.scheduledAt,
+          youtubeStreamUrl: draft.youtubeStreamUrl,
+          status: draft.status,
+          roomId: draft.roomId.trim(),
+          roomPassword: draft.roomPassword.trim(),
+          notifyCredentials,
+        }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        toast.success(data.message || "Submatch schedule & stream link updated publicly!", "Submatch Saved");
+        loadLeaguePreview(selectedLeagueId);
+      } else {
+        toast.error(data.error || "Could not update submatch.", "Error");
+      }
+    } catch {
+      toast.error("Network error updating submatch.", "Error");
+    } finally {
+      setLeagueLoading(false);
+    }
+  };
+
+  const handleCreateCustomSubmatch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedLeagueId || !newSubmatch.submatchTitle.trim()) {
+      toast.warning("Enter a submatch title first.", "Submatch Title Required");
+      return;
+    }
+    setLeagueLoading(true);
+    try {
+      const res = await fetch(`/api/league-tournaments/${selectedLeagueId}/submatches`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          submatchTitle: newSubmatch.submatchTitle.trim(),
+          groupLabel: newSubmatch.groupLabel.trim() || newSubmatch.submatchTitle.trim(),
+          stage: newSubmatch.stage,
+          roundNumber: newSubmatch.roundNumber,
+          scheduledAt: newSubmatch.scheduledAt,
+          youtubeStreamUrl: newSubmatch.youtubeStreamUrl.trim(),
+          roomId: newSubmatch.roomId.trim(),
+          roomPassword: newSubmatch.roomPassword.trim(),
+          participatingRegistrationIds: newSubmatch.participatingRegistrationIds,
+        }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        toast.success(data.message || "Submatch created!", "Submatch Added");
+        setNewSubmatch({
+          ...newSubmatch,
+          submatchTitle: "",
+          groupLabel: "",
+          youtubeStreamUrl: "",
+          roomId: "",
+          roomPassword: "",
+          participatingRegistrationIds: [],
+        });
+        loadLeaguePreview(selectedLeagueId);
+      } else {
+        toast.error(data.error || "Failed to create submatch.", "Error");
+      }
+    } catch {
+      toast.error("Network error creating submatch.", "Error");
+    } finally {
+      setLeagueLoading(false);
+    }
+  };
+
+  const handleAdvanceTopFromPointTable = async () => {
+    if (!selectedLeagueId) return;
+    setLeagueLoading(true);
+    try {
+      const res = await fetch(`/api/league-tournaments/${selectedLeagueId}/submatches`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "advance_top_from_point_table",
+          topCount: leagueAdvancingOverride || undefined,
+        }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        toast.success(data.message || "Top teams advanced to Grand Final!", "Grand Final Ready");
+        loadLeaguePreview(selectedLeagueId);
+      } else {
+        toast.error(data.error || "Could not advance teams.", "Error");
+      }
+    } catch {
+      toast.error("Network error advancing finalists.", "Error");
+    } finally {
+      setLeagueLoading(false);
+    }
+  };
+
+  const handleGenerateNext1v1Round = async () => {
+    if (!selectedLeagueId) return;
+    setLeagueLoading(true);
+    try {
+      const res = await fetch(`/api/league-tournaments/${selectedLeagueId}/submatches`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "next_1v1_round",
+          intervalMinutes: leagueIntervalMins || 45,
+        }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        toast.success(data.message || "Next 1v1 round generated!", "Next Round Scheduled");
+        loadLeaguePreview(selectedLeagueId);
+      } else {
+        toast.error(data.error || "Could not generate next 1v1 round.", "Error");
+      }
+    } catch {
+      toast.error("Network error generating next 1v1 round.", "Error");
+    } finally {
+      setLeagueLoading(false);
     }
   };
 
@@ -1291,20 +1489,78 @@ export default function OrganizerDashboardPage() {
 
                 {createForm.isLeagueTournament && (
                   <div className="p-4 rounded-xl bg-indigo-50/60 border border-indigo-200 space-y-3 text-xs">
+                    <div>
+                      <label className="block text-[11px] font-mono uppercase font-bold text-indigo-950 mb-1.5">
+                        League Elimination Format *
+                      </label>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCreateForm((prev) => ({
+                              ...prev,
+                              leagueMode: "battle_royale_points",
+                              matchType: "battle_royale",
+                              format: prev.format === "1v1" ? "squad" : prev.format,
+                              passCost: 0,
+                              leagueLobbySize: prev.game === "freefire" ? 12 : 25,
+                              leagueAdvancingSlots: prev.game === "freefire" ? 12 : 25,
+                            }))
+                          }
+                          className={`p-3 rounded-lg border text-left cursor-pointer transition-all ${
+                            createForm.leagueMode === "battle_royale_points"
+                              ? "border-indigo-600 bg-white text-indigo-950 shadow-2xs"
+                              : "border-indigo-200 bg-indigo-50/40 text-slate-600"
+                          }`}
+                        >
+                          <div className="font-bold text-xs">🎯 Battle Royale Point-Table League</div>
+                          <div className="text-[10px] text-slate-500 mt-0.5">
+                            Group submatches score into the Point Table; Top 25 teams advance to Final Match Day.
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCreateForm((prev) => ({
+                              ...prev,
+                              leagueMode: "1v1_elimination",
+                              matchType: "tdm_1v1",
+                              format: "1v1",
+                              passCost: 0,
+                              leagueLobbySize: 2,
+                              leagueGroupsCount: 0,
+                              leagueAdvancingSlots: 1,
+                            }))
+                          }
+                          className={`p-3 rounded-lg border text-left cursor-pointer transition-all ${
+                            createForm.leagueMode === "1v1_elimination"
+                              ? "border-indigo-600 bg-white text-indigo-950 shadow-2xs"
+                              : "border-indigo-200 bg-indigo-50/40 text-slate-600"
+                          }`}
+                        >
+                          <div className="font-bold text-xs">⚔️ 1v1 Elimination League</div>
+                          <div className="text-[10px] text-slate-500 mt-0.5">
+                            1v1 head-to-head knockout submatches round-by-round until 1 Champion wins.
+                          </div>
+                        </button>
+                      </div>
+                    </div>
+
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                       <div>
                         <label className="block text-[11px] font-semibold text-indigo-950 mb-1">
-                          Lobby Size per Match
+                          Lobby Size per Submatch
                         </label>
                         <input
                           type="number"
                           min={2}
                           max={100}
-                          value={createForm.leagueLobbySize}
+                          disabled={createForm.leagueMode === "1v1_elimination"}
+                          value={createForm.leagueMode === "1v1_elimination" ? 2 : createForm.leagueLobbySize}
                           onChange={(e) =>
                             setCreateForm({ ...createForm, leagueLobbySize: Number(e.target.value) })
                           }
-                          className="w-full px-2.5 py-1.5 rounded-lg border border-indigo-300 bg-white font-mono"
+                          className="w-full px-2.5 py-1.5 rounded-lg border border-indigo-300 bg-white font-mono disabled:bg-slate-100"
                         />
                       </div>
                       <div>
@@ -1315,16 +1571,19 @@ export default function OrganizerDashboardPage() {
                           type="number"
                           min={0}
                           max={32}
-                          value={createForm.leagueGroupsCount}
+                          disabled={createForm.leagueMode === "1v1_elimination"}
+                          value={createForm.leagueMode === "1v1_elimination" ? 0 : createForm.leagueGroupsCount}
                           onChange={(e) =>
                             setCreateForm({ ...createForm, leagueGroupsCount: Number(e.target.value) })
                           }
-                          className="w-full px-2.5 py-1.5 rounded-lg border border-indigo-300 bg-white font-mono"
+                          className="w-full px-2.5 py-1.5 rounded-lg border border-indigo-300 bg-white font-mono disabled:bg-slate-100"
                         />
                       </div>
                       <div>
                         <label className="block text-[11px] font-semibold text-indigo-950 mb-1">
-                          Advancing Finalists
+                          {createForm.leagueMode === "1v1_elimination"
+                            ? "Final Champions"
+                            : "Top N from Point Table (Default 25)"}
                         </label>
                         <input
                           type="number"
@@ -2200,6 +2459,20 @@ export default function OrganizerDashboardPage() {
                       </div>
 
                       <div className="flex items-center gap-2 flex-wrap">
+                        {t.isLeagueTournament && (
+                          <button
+                            onClick={() => {
+                              setSelectedLeagueId(t._id);
+                              setLeagueRuleOverride("");
+                              loadLeaguePreview(t._id);
+                              setActiveTab("mega_series");
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shadow-2xs transition-colors cursor-pointer"
+                          >
+                            <Calendar className="h-3.5 w-3.5" />
+                            <span>Schedule Submatches</span>
+                          </button>
+                        )}
                         <button
                           onClick={() => {
                             setCredentialForm({
@@ -3192,7 +3465,7 @@ export default function OrganizerDashboardPage() {
                     </label>
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
                       onClick={() => loadLeaguePreview(selectedLeagueId)}
@@ -3209,6 +3482,25 @@ export default function OrganizerDashboardPage() {
                     >
                       {leagueLoading ? "Generating..." : "Create Fixtures & Mail/WA All Players"}
                     </button>
+                    {leaguePreview?.preview?.leagueMode === "1v1_elimination" ? (
+                      <button
+                        type="button"
+                        onClick={handleGenerateNext1v1Round}
+                        disabled={leagueLoading}
+                        className="px-3.5 py-2 rounded-lg bg-amber-500 hover:bg-amber-600 text-white font-bold cursor-pointer disabled:opacity-50"
+                      >
+                        ⚔️ Generate Next 1v1 Round
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={handleAdvanceTopFromPointTable}
+                        disabled={leagueLoading}
+                        className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer disabled:opacity-50"
+                      >
+                        🎯 Advance Top {leagueAdvancingOverride || leaguePreview?.preview?.advancingSlotsTotal || 25} from Point Table → Grand Final
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -3234,33 +3526,329 @@ export default function OrganizerDashboardPage() {
                 )}
 
                 {leaguePreview?.existingMatches?.length > 0 && (
-                  <div className="space-y-2 pt-2 border-t border-slate-100">
-                    <span className="text-[10px] font-mono uppercase font-bold text-slate-600 block">
-                      Published League Fixtures ({leaguePreview.existingMatches.length})
+                  <div className="space-y-3 pt-3 border-t border-slate-200">
+                    <span className="text-[10px] font-mono uppercase font-bold text-slate-700 block">
+                      Submatch Schedule, Stream Link &amp; Room Credentials Editor ({leaguePreview.existingMatches.length} Submatches)
                     </span>
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                      {leaguePreview.existingMatches.map((m: any) => (
-                        <div key={m._id} className="p-3 rounded-lg bg-white border border-slate-200 flex items-center justify-between gap-2 text-xs">
-                          <div>
-                            <div className="font-bold text-slate-900">{m.groupLabel}</div>
-                            <div className="text-[11px] font-mono text-slate-500">
-                              {new Date(m.scheduledAt).toLocaleString("en-IN")} • {m.status}
+                    <div className="space-y-2.5">
+                      {leaguePreview.existingMatches.map((m: any) => {
+                        const draft = submatchEdits[m._id] || {
+                          submatchTitle: m.submatchTitle || m.groupLabel || `Submatch #${m.matchNumber}`,
+                          scheduledAt: toLocalDateTimeInput(24 * 60 * 60 * 1000),
+                          youtubeStreamUrl: m.youtubeStreamUrl || m.streamUrl || "",
+                          status: m.status || "scheduled",
+                          roomId: m.roomId || "",
+                          roomPassword: m.roomPassword || "",
+                        };
+                        const teamCount = Array.isArray(m.participatingRegistrations) ? m.participatingRegistrations.length : 0;
+                        return (
+                          <div key={m._id} className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5 text-xs">
+                            <div className="flex items-center justify-between gap-2 text-[10px] font-mono text-slate-600">
+                              <span className="font-bold text-slate-800">
+                                Submatch #{m.matchNumber} · {teamCount} Team{teamCount === 1 ? "" : "s"} Assigned
+                              </span>
+                              {m.roomId ? (
+                                <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold">
+                                  Room ID Set ({m.roomId})
+                                </span>
+                              ) : (
+                                <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 font-semibold">
+                                  Room ID Pending (Add Now or Later)
+                                </span>
+                              )}
+                            </div>
+                            <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                              <div>
+                                <label className="block text-[10px] font-mono text-slate-500 uppercase mb-1">
+                                  Submatch Title / Group
+                                </label>
+                                <input
+                                  type="text"
+                                  value={draft.submatchTitle}
+                                  onChange={(e) =>
+                                    setSubmatchEdits((prev) => ({
+                                      ...prev,
+                                      [m._id]: { ...draft, submatchTitle: e.target.value },
+                                    }))
+                                  }
+                                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-semibold"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[10px] font-mono text-slate-500 uppercase mb-1">
+                                  Scheduled Date &amp; Time
+                                </label>
+                                <input
+                                  type="datetime-local"
+                                  value={draft.scheduledAt}
+                                  onChange={(e) =>
+                                    setSubmatchEdits((prev) => ({
+                                      ...prev,
+                                      [m._id]: { ...draft, scheduledAt: e.target.value },
+                                    }))
+                                  }
+                                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-mono"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[10px] font-mono text-slate-500 uppercase mb-1">
+                                  Submatch Stream Link (YouTube)
+                                </label>
+                                <input
+                                  type="url"
+                                  placeholder="https://youtube.com/watch?v=..."
+                                  value={draft.youtubeStreamUrl}
+                                  onChange={(e) =>
+                                    setSubmatchEdits((prev) => ({
+                                      ...prev,
+                                      [m._id]: { ...draft, youtubeStreamUrl: e.target.value },
+                                    }))
+                                  }
+                                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
+                                />
+                              </div>
+                            </div>
+                            <div className="grid grid-cols-1 md:grid-cols-4 gap-2.5 items-end">
+                              <div>
+                                <label className="block text-[10px] font-mono text-slate-500 uppercase mb-1">
+                                  Room ID (Instant or Later)
+                                </label>
+                                <input
+                                  type="text"
+                                  placeholder="e.g. 9482011"
+                                  value={draft.roomId}
+                                  onChange={(e) =>
+                                    setSubmatchEdits((prev) => ({
+                                      ...prev,
+                                      [m._id]: { ...draft, roomId: e.target.value },
+                                    }))
+                                  }
+                                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-mono"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[10px] font-mono text-slate-500 uppercase mb-1">
+                                  Room Password
+                                </label>
+                                <input
+                                  type="text"
+                                  placeholder="e.g. MVP2026"
+                                  value={draft.roomPassword}
+                                  onChange={(e) =>
+                                    setSubmatchEdits((prev) => ({
+                                      ...prev,
+                                      [m._id]: { ...draft, roomPassword: e.target.value },
+                                    }))
+                                  }
+                                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-mono"
+                                />
+                              </div>
+                              <div className="md:col-span-2 flex flex-wrap items-center justify-end gap-1.5">
+                                <select
+                                  value={draft.status}
+                                  onChange={(e) =>
+                                    setSubmatchEdits((prev) => ({
+                                      ...prev,
+                                      [m._id]: { ...draft, status: e.target.value },
+                                    }))
+                                  }
+                                  className="px-2 py-1.5 rounded-lg border border-slate-300 bg-white font-mono text-[11px]"
+                                >
+                                  <option value="scheduled">Scheduled</option>
+                                  <option value="live">Live</option>
+                                  <option value="completed">Completed</option>
+                                </select>
+                                <button
+                                  type="button"
+                                  onClick={() => handleSaveSubmatch(m._id, false)}
+                                  className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-bold text-[11px] cursor-pointer shrink-0"
+                                >
+                                  Save
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={!draft.roomId.trim() || !draft.roomPassword.trim()}
+                                  onClick={() => handleSaveSubmatch(m._id, true)}
+                                  className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white font-bold text-[11px] cursor-pointer shrink-0"
+                                >
+                                  Save &amp; Notify Room ID
+                                </button>
+                                {m.status !== "completed" && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleFinalizeLeagueMatch(m, m.stage === "grand_final")}
+                                    className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] shrink-0 cursor-pointer"
+                                  >
+                                    {m.stage === "grand_final" ? "Crown #1" : `Adv ${m.advancingSlots || 1}`}
+                                  </button>
+                                )}
+                              </div>
                             </div>
                           </div>
-                          {m.status !== "completed" && (
-                            <button
-                              type="button"
-                              onClick={() => handleFinalizeLeagueMatch(m, false)}
-                              className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] shrink-0 cursor-pointer"
-                            >
-                              Advance Top {m.advancingSlots}
-                            </button>
-                          )}
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   </div>
                 )}
+
+                {/* Add New Custom Submatch Under This League */}
+                <form
+                  onSubmit={handleCreateCustomSubmatch}
+                  className="p-4 rounded-xl bg-white border border-indigo-200 space-y-3 text-xs"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="font-bold text-indigo-950 font-mono uppercase text-[11px]">
+                      + Schedule Submatch Under League (Stream Link + Optional Room ID/Pass)
+                    </div>
+                    <span className="text-[10px] font-mono text-slate-500">
+                      {newSubmatch.participatingRegistrationIds.length} of {leagueRegistrations.length} Teams Selected
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                    <input
+                      type="text"
+                      required
+                      placeholder="Submatch Title (e.g. Group A Match 2)"
+                      value={newSubmatch.submatchTitle}
+                      onChange={(e) => setNewSubmatch({ ...newSubmatch, submatchTitle: e.target.value })}
+                      className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
+                    />
+                    <select
+                      value={newSubmatch.stage}
+                      onChange={(e) => setNewSubmatch({ ...newSubmatch, stage: e.target.value })}
+                      className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
+                    >
+                      <option value="group_heat">Group Heat</option>
+                      <option value="play_in_eliminator">1v1 Knockout</option>
+                      <option value="grand_final">Grand Final</option>
+                    </select>
+                    <input
+                      type="datetime-local"
+                      required
+                      value={newSubmatch.scheduledAt}
+                      onChange={(e) => setNewSubmatch({ ...newSubmatch, scheduledAt: e.target.value })}
+                      className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-mono"
+                    />
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                    <input
+                      type="url"
+                      placeholder="Stream URL (YouTube)"
+                      value={newSubmatch.youtubeStreamUrl}
+                      onChange={(e) => setNewSubmatch({ ...newSubmatch, youtubeStreamUrl: e.target.value })}
+                      className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
+                    />
+                    <input
+                      type="text"
+                      placeholder="Room ID (Optional — add now or later)"
+                      value={newSubmatch.roomId}
+                      onChange={(e) => setNewSubmatch({ ...newSubmatch, roomId: e.target.value })}
+                      className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-mono"
+                    />
+                    <input
+                      type="text"
+                      placeholder="Room Password (Optional)"
+                      value={newSubmatch.roomPassword}
+                      onChange={(e) => setNewSubmatch({ ...newSubmatch, roomPassword: e.target.value })}
+                      className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-mono"
+                    />
+                  </div>
+
+                  {leagueRegistrations.length > 0 && (
+                    <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[10px] font-mono uppercase font-bold text-slate-600">
+                          Assign Registered Teams / Fixture Group ({leagueRegistrations.length} Total)
+                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setNewSubmatch((prev) => ({
+                                ...prev,
+                                participatingRegistrationIds: leagueRegistrations.map((r) => r._id),
+                              }))
+                            }
+                            className="px-2 py-0.5 rounded bg-indigo-100 text-indigo-800 font-mono text-[10px] font-bold hover:bg-indigo-200 cursor-pointer"
+                          >
+                            Select All
+                          </button>
+                          {Array.from(
+                            new Set(
+                              leagueRegistrations
+                                .map((r) => r.leagueGroup)
+                                .filter((g): g is string => Boolean(g))
+                            )
+                          ).map((grp) => (
+                            <button
+                              key={grp}
+                              type="button"
+                              onClick={() =>
+                                setNewSubmatch((prev) => ({
+                                  ...prev,
+                                  groupLabel: grp,
+                                  submatchTitle: prev.submatchTitle || `${grp} Match`,
+                                  participatingRegistrationIds: leagueRegistrations
+                                    .filter((r) => r.leagueGroup === grp)
+                                    .map((r) => r._id),
+                                }))
+                              }
+                              className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-mono text-[10px] font-bold hover:bg-emerald-200 cursor-pointer"
+                            >
+                              {grp}
+                            </button>
+                          ))}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setNewSubmatch((prev) => ({ ...prev, participatingRegistrationIds: [] }))
+                            }
+                            className="px-2 py-0.5 rounded bg-slate-200 text-slate-700 font-mono text-[10px] font-bold hover:bg-slate-300 cursor-pointer"
+                          >
+                            Clear
+                          </button>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
+                        {leagueRegistrations.map((r) => {
+                          const selected = newSubmatch.participatingRegistrationIds.includes(r._id);
+                          return (
+                            <button
+                              key={r._id}
+                              type="button"
+                              onClick={() =>
+                                setNewSubmatch((prev) => ({
+                                  ...prev,
+                                  participatingRegistrationIds: selected
+                                    ? prev.participatingRegistrationIds.filter((id) => id !== r._id)
+                                    : [...prev.participatingRegistrationIds, r._id],
+                                }))
+                              }
+                              className={`px-2 py-1 rounded-md border text-[11px] font-medium transition-colors cursor-pointer ${
+                                selected
+                                  ? "bg-indigo-600 text-white border-indigo-600 font-bold"
+                                  : "bg-white text-slate-700 border-slate-200 hover:border-indigo-300"
+                              }`}
+                            >
+                              {r.teamName}
+                              {r.leagueGroup ? ` · ${r.leagueGroup}` : ""}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex justify-end">
+                    <button
+                      type="submit"
+                      disabled={leagueLoading}
+                      className="px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs cursor-pointer disabled:opacity-50"
+                    >
+                      + Schedule Submatch &amp; Publish Stream
+                    </button>
+                  </div>
+                </form>
               </div>
             )}
           </div>

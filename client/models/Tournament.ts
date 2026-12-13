@@ -53,6 +53,7 @@ export interface ITournament extends Document {
   overflowStrategy: "play_in_eliminator" | "multi_group_league";
   isLeagueTournament: boolean;
   leagueConfig?: {
+    leagueMode?: "1v1_elimination" | "battle_royale_points";
     lobbySize: number;
     groupsCount: number;
     advancingSlots: number;
@@ -153,6 +154,11 @@ const TournamentSchema = new Schema<ITournament>(
     },
     isLeagueTournament: { type: Boolean, default: false, index: true },
     leagueConfig: {
+      leagueMode: {
+        type: String,
+        enum: ["1v1_elimination", "battle_royale_points"],
+        default: "battle_royale_points",
+      },
       lobbySize: { type: Number, default: 25, min: 2 },
       groupsCount: { type: Number, default: 0, min: 0 },
       advancingSlots: { type: Number, default: 25, min: 1 },
@@ -168,6 +174,10 @@ const TournamentSchema = new Schema<ITournament>(
   },
   { timestamps: true }
 );
+
+if (process.env.NODE_ENV !== "production" && mongoose.models.Tournament) {
+  delete mongoose.models.Tournament;
+}
 
 export const Tournament: Model<ITournament> =
   mongoose.models.Tournament || mongoose.model<ITournament>("Tournament", TournamentSchema);
