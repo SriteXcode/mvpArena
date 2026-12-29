@@ -103,12 +103,23 @@ export async function POST(req: NextRequest) {
       },
     });
 
+    if (!dispatchResult.success && !devDefaultOtp) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: dispatchResult.error || "WhatsApp Cloud API failed to dispatch OTP.",
+        },
+        { status: 502 }
+      );
+    }
+
     return NextResponse.json({
       success: true,
       message: devDefaultOtp
-        ? `Verification OTP dispatched to WhatsApp (+${formatted}). Dev Test OTP: ${otp}`
+        ? `Verification OTP ready for WhatsApp (+${formatted}). Dev Test OTP: ${otp}${dispatchResult.success ? "" : ` (Meta warning: ${dispatchResult.error})`}`
         : `Verification OTP dispatched to WhatsApp (+${formatted}).`,
       messageId: dispatchResult.messageId,
+      simulated: Boolean(dispatchResult.simulated),
       ...(devDefaultOtp ? { devOtp: otp } : {}),
     });
   } catch (error) {

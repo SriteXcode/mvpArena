@@ -23,7 +23,7 @@ async function notifySubmatchRoomCredentials(params: {
 }) {
   if (!params.roomId || !params.registrationIds.length) return;
   const regs = await TournamentRegistration.find({ _id: { $in: params.registrationIds } })
-    .populate("captain", "name phone")
+    .populate("captain", "name whatsappNumber whatsappAlertsEnabled")
     .lean();
 
   const notifs = regs
@@ -44,13 +44,13 @@ async function notifySubmatchRoomCredentials(params: {
     await Notification.insertMany(notifs, { ordered: false }).catch(() => {});
   }
 
-  const baseUrl = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
+  const baseUrl = process.env.NEXT_PUBLIC_APP_URL || "https://mvparena.onrender.com";
   await Promise.allSettled(
     regs.map((r) => {
-      const cap = r.captain as unknown as { phone?: string } | null;
-      if (!cap?.phone) return Promise.resolve();
+      const cap = r.captain as unknown as { whatsappNumber?: string; whatsappAlertsEnabled?: boolean } | null;
+      if (!cap?.whatsappNumber || cap.whatsappAlertsEnabled === false) return Promise.resolve();
       return sendWhatsAppMessage({
-        toPhone: cap.phone,
+        toPhone: cap.whatsappNumber,
         type: "room_credentials",
         templateParams: {
           tournamentName: `${params.tournamentTitle} (${params.submatchTitle})`,

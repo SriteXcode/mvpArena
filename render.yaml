@@ -58,7 +58,7 @@ services:
         value: v25.0
 
       - key: WHATSAPP_PHONE_ID
-        value: 1406383182562797
+        value: 1583854981471496
 
       - key: WHATSAPP_API_TOKEN
         sync: false

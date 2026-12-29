@@ -57,7 +57,7 @@ export function formatWhatsAppPhone(phone: string): string {
 
 export async function sendWhatsAppMessage(
   payload: WhatsAppMessagePayload
-): Promise<{ success: boolean; messageId?: string; error?: string }> {
+): Promise<{ success: boolean; messageId?: string; simulated?: boolean; error?: string }> {
   const { toPhone, type, templateParams } = payload;
   const token = process.env.WHATSAPP_API_TOKEN;
   const phoneId = process.env.WHATSAPP_PHONE_ID;
@@ -191,12 +191,39 @@ export async function sendWhatsAppMessage(
 
   // 1. If Meta WhatsApp Cloud API credentials exist in environment:
   const apiVersion = process.env.WHATSAPP_API_VERSION || "v25.0";
-  const activePhoneId = phoneId || "1406383182562797";
+  const activePhoneId = phoneId;
+  const appUrl = process.env.NEXT_PUBLIC_APP_URL || "https://mvparena.onrender.com";
 
   if (token && activePhoneId) {
     try {
-      // Determine if template message should be sent
-      const isTemplate = type === "template_test" || Boolean(templateParams.templateName);
+      const otpTemplateName =
+        type === "otp_registration" || type === "otp_password_reset"
+          ? process.env.WHATSAPP_OTP_TEMPLATE_NAME
+          : undefined;
+      const credsTemplateName =
+        type === "room_credentials"
+          ? process.env.WHATSAPP_CREDENTIALS_TEMPLATE_NAME
+          : undefined;
+      const resolvedTemplateName =
+        templateParams.templateName || otpTemplateName || credsTemplateName;
+
+      // Determine if template message should be sent (required by Meta outside 24h customer window)
+      const isTemplate = type === "template_test" || Boolean(resolvedTemplateName);
+
+      let defaultBodyParams: string[] = [
+        templateParams.playerName || "Athlete",
+        templateParams.otp || templateParams.squadToken || "123456",
+        new Date().toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }),
+      ];
+      if (otpTemplateName && templateParams.otp) {
+        defaultBodyParams = [String(templateParams.otp)];
+      } else if (credsTemplateName) {
+        defaultBodyParams = [
+          String(templateParams.tournamentName || "MVP Arena Match"),
+          String(templateParams.roomId || ""),
+          String(templateParams.roomPassword || ""),
+        ];
+      }
 
       const requestBody = isTemplate
         ? {
@@ -204,17 +231,18 @@ export async function sendWhatsAppMessage(
             to: formattedPhone,
             type: "template",
             template: {
-              name: templateParams.templateName || "jaspers_market_order_confirmation_v1",
-              language: { code: templateParams.templateLanguage || "en_US" },
+              name: resolvedTemplateName || "jaspers_market_order_confirmation_v1",
+              language: {
+                code:
+                  templateParams.templateLanguage ||
+                  process.env.WHATSAPP_TEMPLATE_LANGUAGE ||
+                  "en_US",
+              },
               components: [
                 {
                   type: "body",
                   parameters: (
-                    templateParams.templateBodyParameters || [
-                      templateParams.playerName || "Athlete",
-                      templateParams.otp || templateParams.squadToken || "123456",
-                      new Date().toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }),
-                    ]
+                    templateParams.templateBodyParameters || defaultBodyParams
                   ).map((text) => ({ type: "text", text: String(text) })),
                 },
               ],
@@ -225,7 +253,7 @@ export async function sendWhatsAppMessage(
             recipient_type: "individual",
             to: formattedPhone,
             type: "text",
-            text: { preview_url: true, body: messageText },
+            text: { preview_url: true, body: messageText.replaceAll("https://mvparena.gg", appUrl) },
           };
 
       const response = await fetch(`https://graph.facebook.com/${apiVersion}/${activePhoneId}/messages`, {
@@ -242,7 +270,10 @@ export async function sendWhatsAppMessage(
         return { success: true, messageId: data.messages?.[0]?.id };
       }
       console.warn("[WhatsApp Cloud API Error]:", data);
-      return { success: false, error: data?.error?.message || "WhatsApp API request failed" };
+      const errDetail = data?.error?.code
+        ? `[Meta #${data.error.code}] ${data.error.message || "WhatsApp API request failed"}`
+        : data?.error?.message || "WhatsApp API request failed";
+      return { success: false, error: errDetail };
     } catch (err) {
       console.warn("[WhatsApp API] Live dispatch error:", (err as Error).message);
       return { success: false, error: (err as Error).message };
@@ -251,11 +282,11 @@ export async function sendWhatsAppMessage(
 
   // 2. Production Fallback / Simulation Logger:
   console.log(`\n======================================================`);
-  console.log(`📱 [WhatsApp Dispatch to +${formattedPhone}] [Type: ${type}]`);
+  console.log(`📱 [WhatsApp Simulation ONLY (missing WHATSAPP_API_TOKEN or WHATSAPP_PHONE_ID) to +${formattedPhone}] [Type: ${type}]`);
   console.log(messageText);
   console.log(`======================================================\n`);
 
-  return { success: true, messageId: `wa_msg_${Date.now()}` };
+  return { success: true, simulated: true, messageId: `wa_msg_${Date.now()}` };
 }
 
 export async function sendWhatsAppText(

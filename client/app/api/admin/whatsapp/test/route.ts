@@ -27,20 +27,26 @@ export async function POST(req: NextRequest) {
 
     const result = await sendWhatsAppMessage({
       toPhone,
-      type: "template_test",
-      templateParams: {
-        templateName: templateName || "jaspers_market_order_confirmation_v1",
-        templateLanguage: "en_US",
-        templateBodyParameters: Array.isArray(parameters) && parameters.length > 0
-          ? parameters
-          : ["Athlete Commander", "MVP-99821", new Date().toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })],
-      },
+      type: templateName ? "template_test" : "custom_text",
+      templateParams: templateName
+        ? {
+            templateName,
+            templateLanguage: "en_US",
+            templateBodyParameters:
+              Array.isArray(parameters) && parameters.length > 0
+                ? parameters
+                : ["Athlete Commander", "MVP-99821", new Date().toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })],
+          }
+        : {
+            customText: "MVP Arena WhatsApp Cloud API live test successful.",
+          },
     });
 
     return NextResponse.json({
       success: result.success,
-      endpoint: `https://graph.facebook.com/v25.0/${process.env.WHATSAPP_PHONE_ID || "1406383182562797"}/messages`,
+      endpoint: `https://graph.facebook.com/${process.env.WHATSAPP_API_VERSION || "v25.0"}/${process.env.WHATSAPP_PHONE_ID || "UNSET"}/messages`,
       messageId: result.messageId,
+      simulated: Boolean(result.simulated),
       error: result.error,
     });
   } catch (err) {
