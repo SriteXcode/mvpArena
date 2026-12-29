@@ -68,3 +68,15 @@ services:
 
       - key: WHATSAPP_APP_SECRET
         sync: false
+
+      - key: WHATSAPP_OTP_TEMPLATE_NAME
+        sync: false
+
+      - key: WHATSAPP_OTP_COPY_BUTTON
+        value: "true"
+
+      - key: WHATSAPP_CREDENTIALS_TEMPLATE_NAME
+        sync: false
+
+      - key: WHATSAPP_GAME_CODE_TEMPLATE_NAME
+        sync: false

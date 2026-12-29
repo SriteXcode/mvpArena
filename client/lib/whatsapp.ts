@@ -204,8 +204,17 @@ export async function sendWhatsAppMessage(
         type === "room_credentials"
           ? process.env.WHATSAPP_CREDENTIALS_TEMPLATE_NAME
           : undefined;
+      const gameCodeTemplateName =
+        type === "registration_confirmed" ||
+        type === "game_invite" ||
+        type === "mega_series_enrolled"
+          ? process.env.WHATSAPP_GAME_CODE_TEMPLATE_NAME
+          : undefined;
       const resolvedTemplateName =
-        templateParams.templateName || otpTemplateName || credsTemplateName;
+        templateParams.templateName ||
+        otpTemplateName ||
+        credsTemplateName ||
+        gameCodeTemplateName;
 
       // Determine if template message should be sent (required by Meta outside 24h customer window)
       const isTemplate = type === "template_test" || Boolean(resolvedTemplateName);
@@ -220,9 +229,64 @@ export async function sendWhatsAppMessage(
       } else if (credsTemplateName) {
         defaultBodyParams = [
           String(templateParams.tournamentName || "MVP Arena Match"),
-          String(templateParams.roomId || ""),
-          String(templateParams.roomPassword || ""),
+          String(templateParams.roomId || "TBA"),
+          String(templateParams.roomPassword || "TBA"),
         ];
+      } else if (gameCodeTemplateName) {
+        defaultBodyParams = [
+          String(templateParams.tournamentName || "MVP Arena Event"),
+          String(templateParams.teamName || templateParams.playerName || "Athlete"),
+          String(templateParams.seriesKeyCode || templateParams.squadToken || "CONFIRMED"),
+        ];
+      }
+
+      const templateComponents: Array<Record<string, unknown>> = [
+        {
+          type: "body",
+          parameters: (
+            templateParams.templateBodyParameters || defaultBodyParams
+          ).map((text) => ({ type: "text", text: String(text) })),
+        },
+      ];
+
+      // Meta Authentication templates using "Copy code" button require an extra url button component
+      if (
+        otpTemplateName &&
+        templateParams.otp &&
+        process.env.WHATSAPP_OTP_COPY_BUTTON === "true"
+      ) {
+        templateComponents.push({
+          type: "button",
+          sub_type: "url",
+          index: "0",
+          parameters: [{ type: "text", text: String(templateParams.otp) }],
+        });
+      }
+
+      let resolvedLanguageCode =
+        templateParams.templateLanguage ||
+        process.env.WHATSAPP_TEMPLATE_LANGUAGE ||
+        "en_US";
+
+      if (!templateParams.templateLanguage) {
+        if (otpTemplateName) {
+          resolvedLanguageCode =
+            process.env.WHATSAPP_OTP_TEMPLATE_LANGUAGE ||
+            process.env.WHATSAPP_TEMPLATE_LANGUAGE ||
+            "en_US";
+        } else if (credsTemplateName) {
+          resolvedLanguageCode =
+            process.env.WHATSAPP_CREDENTIALS_TEMPLATE_LANGUAGE ||
+            process.env.WHATSAPP_UTILITY_TEMPLATE_LANGUAGE ||
+            process.env.WHATSAPP_TEMPLATE_LANGUAGE ||
+            "en";
+        } else if (gameCodeTemplateName) {
+          resolvedLanguageCode =
+            process.env.WHATSAPP_GAME_CODE_TEMPLATE_LANGUAGE ||
+            process.env.WHATSAPP_UTILITY_TEMPLATE_LANGUAGE ||
+            process.env.WHATSAPP_TEMPLATE_LANGUAGE ||
+            "en";
+        }
       }
 
       const requestBody = isTemplate
@@ -233,19 +297,9 @@ export async function sendWhatsAppMessage(
             template: {
               name: resolvedTemplateName || "jaspers_market_order_confirmation_v1",
               language: {
-                code:
-                  templateParams.templateLanguage ||
-                  process.env.WHATSAPP_TEMPLATE_LANGUAGE ||
-                  "en_US",
+                code: resolvedLanguageCode,
               },
-              components: [
-                {
-                  type: "body",
-                  parameters: (
-                    templateParams.templateBodyParameters || defaultBodyParams
-                  ).map((text) => ({ type: "text", text: String(text) })),
-                },
-              ],
+              components: templateComponents,
             },
           }
         : {
