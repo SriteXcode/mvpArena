@@ -362,8 +362,8 @@ function LeaderboardsContent() {
                           </td>
                         </tr>
                       ) : (
-                    filteredTeams.map((team) => (
-                      <tr key={`${team.rank}-${team.teamName}`} className="hover:bg-slate-50 transition-colors">
+                    filteredTeams.map((team, idx) => (
+                      <tr key={`${team.rank}-${team.teamName}-${idx}`} className="hover:bg-slate-50 transition-colors">
                         <td className="py-3 px-4 font-mono font-bold text-slate-900">
                           <span
                             className={`inline-flex items-center justify-center h-6 w-6 rounded-md text-[11px] ${
@@ -564,8 +564,8 @@ function LeaderboardsContent() {
                           </td>
                         </tr>
                       ) : (
-                    filteredMvpRankings.map((player) => (
-                      <tr key={`${player.rank}-${player.gameId}`} className="hover:bg-slate-50 transition-colors">
+                    filteredMvpRankings.map((player, idx) => (
+                      <tr key={`${player.rank}-${player.gameId}-${idx}`} className="hover:bg-slate-50 transition-colors">
                         <td className="py-3 px-4 font-mono font-bold text-slate-900">
                           <span
                             className={`inline-flex items-center justify-center h-6 w-6 rounded-md text-[11px] ${

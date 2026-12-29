@@ -311,7 +311,7 @@ export default function TournamentPointTable({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-xs">
-              {filteredRows.map((row) => {
+              {filteredRows.map((row, idx) => {
                 const isPointTableBrLeague =
                   tournament?.isLeagueTournament &&
                   tournament.leagueConfig?.leagueMode !== "1v1_elimination";
@@ -338,7 +338,7 @@ export default function TournamentPointTable({
 
                 return (
                   <tr
-                    key={`${row.teamName}-${row.rank}`}
+                    key={`${row.teamName}-${row.rank}-${idx}`}
                     className={`transition-colors hover:bg-slate-50/80 ${
                       isAdvancing ? "bg-emerald-50/30" : ""
                     }`}

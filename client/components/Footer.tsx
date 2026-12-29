@@ -110,7 +110,7 @@ export default function Footer() {
           <p>© 2026 MVP Arena Competitive League. All rights reserved.</p>
           <div className="flex items-center gap-4 text-[11px]">
             <Link href="/" className="hover:text-slate-800">Rules of Engagement</Link>
-            <Link href="/" className="hover:text-slate-800">Privacy Policy</Link>
+            <Link href="/privacy" className="hover:text-slate-800">Privacy Policy</Link>
             <Link href="/" className="hover:text-slate-800">Anti-Cheat Guidelines</Link>
           </div>
         </div>
