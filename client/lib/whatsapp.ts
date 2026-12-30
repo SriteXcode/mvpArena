@@ -324,9 +324,12 @@ export async function sendWhatsAppMessage(
         return { success: true, messageId: data.messages?.[0]?.id };
       }
       console.warn("[WhatsApp Cloud API Error]:", data);
-      const errDetail = data?.error?.code
+      const baseErr = data?.error?.code
         ? `[Meta #${data.error.code}] ${data.error.message || "WhatsApp API request failed"}`
         : data?.error?.message || "WhatsApp API request failed";
+      const errDetail = isTemplate
+        ? `${baseErr} (template="${resolvedTemplateName || "jaspers_market_order_confirmation_v1"}", lang="${resolvedLanguageCode}")`
+        : baseErr;
       return { success: false, error: errDetail };
     } catch (err) {
       console.warn("[WhatsApp API] Live dispatch error:", (err as Error).message);
